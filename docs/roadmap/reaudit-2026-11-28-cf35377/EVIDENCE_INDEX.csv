@@ -1,0 +1,25 @@
+evidence_id,source,result_detail,date,result,caveat
+E-01,git rev-parse HEAD,"cf3537777b3f4f7a879244cc4c6118bbaf6727cc on main, clean tree",2026-11-28,pass,
+E-02,git log 05eeaca..HEAD,11 commits (#21-#31),2026-11-28,info,
+E-03,node node_modules/typescript/bin/tsc --noEmit,exit 0,2026-11-28,pass,Node 26.x on Windows; project pins Node 22
+E-04,node node_modules/vitest/vitest.mjs run,"exit 1: 711 passed, 1 failed, 10 skipped of 722; 2 files failed (server-routes afterAll timeout; nearby-anchor CRLF)",2026-11-28,fail-local,see V5-QA-02; server-routes passes alone (58/58)
+E-05,vitest run tests/server-routes.test.ts,58/58 passed,2026-11-28,pass,flaky only under the full parallel run
+E-06,GitHub Actions CI run 46174774433 (cf35377),"success: 27 files, 722/722 tests incl. map3d-runtime 10 tests; lint 0 errors 1 warning",2026-11-28T18:14Z,pass,read via gh run view --log
+E-07,gh api repos/Amepps1994/nexora-maps/branches/main/protection,required check verify; enforce_admins false,2026-11-28,info,
+E-08,Expo build_list (project 97028c96),"65fb32ed 1.3.2/9 cf35377 SDK 58; 402580a6 1.3.1/8 58a146b; 72e9ab07 1.3.0/7 e1c7a98; 982fc723, 1a370f81, c9027dec 1.2.0 no commit",2026-11-28,pass,APK sha256 not recorded anywhere
+E-09,Tester report relayed by coordinator,1.3.2 emulator: SDK58-1/2/3 and nearby-on-launch pass; SDK58-4 partial (mock GPS did not reach fused provider); Android Auto not run; About shows v0.1,2026-11-28,partial,second-hand; no screenshots in repo
+E-10,"hooks/use-nexora.ts:233,496,545",single placesAttribution written by browse and highlights,2026-11-28,defect,V5-POI-01
+E-11,server/nexora/geocoder.ts:288-296,"budgets in memory, reset on restart",2026-11-28,risk,V5-POI-02
+E-12,lib/offline-pack.ts:91-118,shell files deleted and recreated in place,2026-11-28,defect,V5-OFF-01
+E-13,server/nexora/offline.ts:28-40 + scratch hash bench,"50 MB 17-18 ms; 250 MB 86-87 ms (3 runs each, warm cache, PC)",2026-11-28,measured,not Render; Render free CPU slower
+E-14,"hooks/use-offline-regions.ts:74-89,209-219",openMapPack publishes after await with no generation check,2026-11-28,risk,V5-OFF-03
+E-15,tests/map3d-runtime.test.ts,"describe.skipIf(!executablePath); skipped on PC, ran on CI",2026-11-28,partial,V5-QA-01
+E-16,components/nexora/NexoraApp.tsx:1517; JourneyMap.tsx:278,About 'Original London planning preview · v0.1'; UA 0.1,2026-11-28,defect,V5-UX-02
+E-17,server/nexora/map-document.ts:42,Leaflet fallback online uses tile.openstreetmap.org,2026-11-28,partial,GEO-003
+E-18,components/nexora/Panels.tsx:1300,road-use notice text present,2026-11-28,info,V4-REL-01
+E-19,"lib/nexora-controllers.ts:230-231,451",3 dp nearby coords; START_NEAR_M 200,2026-11-28,pass,"V4-PRIV-04, V4-NAV-01"
+E-20,"docs/DEVICE_TEST_PLAN.md:33-39,98-102",builds 7/8/9 missing; SDK58 rows 'Not run',2026-11-28,stale,DOC-003
+E-21,.gitignore:71; git ls-files,only .env.example tracked,2026-11-28,pass,V4-REL-03
+E-22,package.json:2-3; app.config.ts:73,app-template 1.0.0 vs 1.3.2,2026-11-28,info,DEBT-005
+E-23,"server/nexora/places.ts:5-7,155-183,331; shared/nexora/places.ts:203-215","limiter before cache, single-flight, 75 m dedup",2026-11-28,pass,V4-POI-01..04
+E-24,"server/nexora/map3d-document.ts:5,61-149","OpenFreeMap; fail(), style deadline, pan pause, route framing",2026-11-28,pass,V4-MAP-01..04
