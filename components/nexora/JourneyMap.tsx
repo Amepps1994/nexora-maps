@@ -17,7 +17,12 @@ import {
 } from "@/lib/nexora-api";
 import type { Coord, Place } from "@/shared/nexora/domain";
 import type { OfflineMapPack } from "@/hooks/use-offline-regions";
-import { resolveMapView, type MapView } from "@/shared/nexora/map-view";
+import {
+  mapPageUrl,
+  resolveMapView,
+  type MapView,
+  type VectorUnavailable,
+} from "@/shared/nexora/map-view";
 
 export type MapData = {
   controlTop: number;
@@ -38,6 +43,8 @@ export type MapData = {
   follow?: boolean;
   /** Direction of travel in degrees from north; the 3D camera turns with it. */
   heading?: number;
+  /** Changes each time the person taps Recenter: the 3D camera follows again (V4-MAP-02). */
+  recenter?: number;
   /** TfL disruptions to draw. Title is plain text; the map renders it as text, not HTML. */
   traffic?: {
     id: string;
@@ -65,7 +72,7 @@ export default function JourneyMap({
   /** Installed offline region (native only). Used when preferred or when the online map fails. */
   offlinePack?: OfflineMapPack | null;
   preferOffline?: boolean;
-  /** MAP-3D: the view the person chose. The offline pack and devices without WebGL get 2D. */
+  /** MAP-3D: the view the person chose. The offline pack and devices without WebGL get a flat map. */
   view?: MapView;
   /** Says why a chosen 3D view is showing as 2D. */
   onViewNotice?: (message: string) => void;
@@ -79,27 +86,27 @@ export default function JourneyMap({
   const serverState = useServerState();
   const [attempt, setAttempt] = useState(0);
   const [fellBack, setFellBack] = useState(false);
-  const [unavailable3d, setUnavailable3d] = useState<"webgl" | "load" | null>(
-    null,
-  );
-  // Choosing 3D again after a fallback tries it again.
+  // The MapLibre page could not run here: use the Leaflet raster page instead.
+  const [vectorUnavailable, setVectorUnavailable] =
+    useState<VectorUnavailable | null>(null);
+  // Choosing a view again after a fallback tries MapLibre again.
   const [seenView, setSeenView] = useState(view);
   if (seenView !== view) {
     setSeenView(view);
-    setUnavailable3d(null);
+    setVectorUnavailable(null);
   }
   const pack = Platform.OS !== "web" ? offlinePack : null;
   const useOffline = Boolean(pack && (preferOffline || fellBack));
   const resolved = resolveMapView({
     requested: view,
     offline: useOffline,
-    unavailable3d,
+    vectorUnavailable,
   });
-  const three = resolved.view === "3d";
-  const url = `${getApiBaseUrl()}/api/nexora/${three ? "map3d" : "map"}?attempt=${attempt}`;
+  const vector = resolved.engine === "vector";
+  const url = mapPageUrl(getApiBaseUrl(), resolved, attempt);
   const mode = useOffline
     ? `offline-${pack?.regionId}`
-    : `online-${resolved.view}-${attempt}`;
+    : `online-${resolved.view}-${resolved.engine}-${attempt}`;
   // A new map source starts fresh (adjusting state during render, not in an effect).
   const [seenMode, setSeenMode] = useState(mode);
   if (seenMode !== mode) {
@@ -108,8 +115,8 @@ export default function JourneyMap({
     setFailed(false);
     setWaiting(false);
   }
-  // The 3D page could not load: show the flat online map before anything else.
-  if (failed && three) setUnavailable3d("load");
+  // The MapLibre page could not load: show the Leaflet page before anything else.
+  if (failed && vector) setVectorUnavailable("load");
   // The online map could not load: switch to the installed offline region instead.
   else if (failed && pack && !useOffline && !fellBack) setFellBack(true);
   const noticeRef = useRef(onViewNotice);
@@ -144,11 +151,17 @@ export default function JourneyMap({
   // An early load error (e.g. Render's 502 page while booting) is retried, not shown,
   // until the wait above runs out.
   const reloadTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  function clearReload() {
+    if (reloadTimer.current) clearTimeout(reloadTimer.current);
+    reloadTimer.current = null;
+  }
+  // V4-MAP-05: a reload scheduled for one map page never fires on the next one.
   useEffect(
     () => () => {
       if (reloadTimer.current) clearTimeout(reloadTimer.current);
+      reloadTimer.current = null;
     },
-    [],
+    [mode],
   );
   function loadError() {
     // With a pack installed, fail now so the existing fallback switches to it.
@@ -176,12 +189,13 @@ export default function JourneyMap({
   }, [onPin, onPlace, onNetwork]);
   function handle(message: any) {
     if (message.type === "ready") {
+      clearReload();
       setReady(true);
       setFailed(false);
       setWaiting(false);
     }
     if (message.type === "no3d")
-      setUnavailable3d(message.reason === "webgl" ? "webgl" : "load");
+      setVectorUnavailable(message.reason === "webgl" ? "webgl" : "load");
     if (message.type === "pin" && Array.isArray(message.coordinate))
       latest.current.onPin(message.coordinate);
     if (message.type === "place" && typeof message.id === "string")
@@ -312,6 +326,7 @@ export default function JourneyMap({
               setFailed(false);
               setWaiting(false);
               setFellBack(false);
+              setVectorUnavailable(null);
               // A failed warm-up is tried again with the map.
               if (api.getState() === "unreachable")
                 api.warmUp().catch(() => {});
