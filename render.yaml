@@ -16,9 +16,17 @@
 # Nearby with the NEXORA_GEOCODER_KEY when Overpass fails; "off" disables it),
 # NEXORA_PLACES_FALLBACK_DAILY_BUDGET=800. The fallback and address search share one daily
 # budget per LocationIQ key (4,000 + 800 = 4,800, under the free 5,000/day); a "Rate Limited Day"
-# reply from LocationIQ stops both until the next UTC day. Counters are in memory and reset
-# when the free instance restarts. Places are limited to 30 requests per client per minute,
-# cache hits included, and cached for 6 h per ~500 m cell.
+# reply from LocationIQ stops both until the next UTC day. Places are limited to 30 requests
+# per client per minute, cache hits included, and cached for 6 h per ~500 m cell.
+# V5-POI-02 (decision: accept an in-memory budget, no database): the counters live in the one
+# Node process and reset to zero whenever the free instance restarts (deploys, crashes, and
+# waking after Render's 15 min idle sleep). So this blueprint sets a conservative budget of
+# 2,000 search + 500 places = 2,500 calls per process per UTC day: even if the counters reset
+# once in a busy day, the two windows stay within LocationIQ's free 5,000/day. Beyond that the
+# provider's own limit is the backstop: its "Rate Limited Day" reply stops both lanes, nothing
+# is charged on the free plan, and search and the fallback return 503 until 00:00 UTC while
+# Overpass places keep working. Run one instance only (counters are not shared). If this
+# service is not managed as a Blueprint, set the two values below in the dashboard instead.
 services:
   - type: web
     name: nexora-api
@@ -37,5 +45,9 @@ services:
         value: locationiq
       - key: NEXORA_GEOCODER_KEY
         sync: false
+      - key: NEXORA_GEOCODER_DAILY_BUDGET
+        value: "2000"
+      - key: NEXORA_PLACES_FALLBACK_DAILY_BUDGET
+        value: "500"
       - key: NEXORA_TFL_APP_KEY
         sync: false
