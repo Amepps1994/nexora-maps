@@ -10,7 +10,8 @@
  *   `Referrer-Policy: no-referrer`, still sends the app user agent and its origin as Referer
  *   on OpenStreetMap tile requests, as the OSM tile usage policy asks.
  *
- * Browser lookup matches tests/map3d-runtime.test.ts: skipped locally without one, fails on CI.
+ * Browser lookup matches tests/map3d-runtime.test.ts: skipped locally without one, fails on CI
+ * or with NEXORA_REQUIRE_BROWSER=1.
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -41,7 +42,9 @@ function findBrowser(): string | null {
 }
 
 const executablePath = findBrowser();
-if (!executablePath && process.env.CI) throw new Error("map lifecycle runtime test needs Chromium on CI");
+// V5-QA-01: same gate as map3d-runtime: a missing browser fails when CI or NEXORA_REQUIRE_BROWSER=1.
+if (!executablePath && (process.env.NEXORA_REQUIRE_BROWSER === "1" || process.env.CI))
+  throw new Error("map lifecycle runtime test needs Chromium (NEXORA_REQUIRE_BROWSER=1 or CI): set NEXORA_CHROMIUM");
 
 /** A stand-in map page: it can post a message to the app the way the real pages' send() does. */
 const STUB_PAGE = (name: string) =>
