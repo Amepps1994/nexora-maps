@@ -16,7 +16,11 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import JourneyMap from "./JourneyMap";
 import { MapViewToggle } from "./MapViewToggle";
-import { normaliseMapView, routeHeading } from "@/shared/nexora/map-view";
+import {
+  headingAlong,
+  headingIndex,
+  normaliseMapView,
+} from "@/shared/nexora/map-view";
 import { useOfflineRegions } from "@/hooks/use-offline-regions";
 import {
   Badge,
@@ -85,6 +89,19 @@ export default function NexoraApp() {
     () => (n.browsing && n.searchResults) || n.highlights || [],
     [n.browsing, n.searchResults, n.highlights],
   );
+  // V4-MAP-03: the camera turns with the segment guidance has matched, not the nearest one.
+  const routeHeadings = useMemo(
+    () => headingIndex(n.route?.geometry),
+    [n.route],
+  );
+  const matched =
+    n.guidanceSource !== "live" ||
+    n.liveGuidance.status === "on-route" ||
+    n.liveGuidance.status === "weak-signal";
+  const heading =
+    n.active && matched ? headingAlong(routeHeadings, n.progress) : undefined;
+  // V4-MAP-02: a pan pauses the 3D follow camera until Recenter is tapped.
+  const [recenter, setRecenter] = useState(0);
   const mapData = useMemo(
     () => ({
       dark,
@@ -101,9 +118,8 @@ export default function NexoraApp() {
       command: n.mapCommand,
       // MAP-3D: while guiding, the 3D camera follows the position and turns with the road.
       follow: n.active,
-      heading: n.active
-        ? routeHeading(n.route?.geometry, n.position ?? n.gps)
-        : undefined,
+      heading,
+      recenter,
       traffic: traffic.disruptions.map((d) => ({
         id: d.id,
         point: d.point,
@@ -125,6 +141,8 @@ export default function NexoraApp() {
       n.center,
       n.mapCommand,
       n.active,
+      heading,
+      recenter,
       traffic.disruptions,
       mapPlaces,
     ],
@@ -568,6 +586,7 @@ export default function NexoraApp() {
               }
               dark={dark}
               onPress={() => {
+                setRecenter((r) => r + 1);
                 if (n.position) n.setCenter([...n.position]);
               }}
             />
@@ -1315,7 +1334,7 @@ function SecondaryPage({ n }: { n: AppModel }) {
                 No saved journeys yet
               </Text>
               <Text style={[s.homeCopy, { color: muted, textAlign: "center" }]}>
-                Complete a simulated trip with history enabled to see it here.
+                Finish a trip with journey history turned on to see it here.
               </Text>
             </View>
           )}
@@ -1336,8 +1355,7 @@ function SecondaryPage({ n }: { n: AppModel }) {
             () => n.setPanel("privacy"),
           )}
           <Text style={[s.homeCopy, { color: muted }]}>
-            Scheduled and multi-stop trips are planned for beta; no reminders
-            are currently scheduled.
+            Scheduled trips are not available yet, so no reminders are set.
           </Text>
         </>
       ) : n.tab === "Saved" ? (

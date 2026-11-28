@@ -11,7 +11,14 @@ function inlineJson(value: unknown): string {
 }
 
 /**
- * The Leaflet page the app shows in a WebView (native) or an iframe (web).
+ * The Leaflet page. Since GEO-003 the app's normal 2D map is the MapLibre page
+ * (map3d-document.ts, `?view=2d`, OpenFreeMap). This page remains for:
+ * - the offline London pack, whose shell is downloaded from here and draws on-device
+ *   vector tiles through `window.nexoraTileLayer`;
+ * - a last resort when MapLibre cannot run (no WebGL, OpenFreeMap down), the only case
+ *   that still uses OpenStreetMap's raster tiles, so their traffic stays small;
+ * - app builds from before GEO-003.
+ * It is shown in a WebView (native) or an iframe (web).
  *
  * SEC-006: the React Native bridge drives it through injectJavaScript, so on native no
  * window message is accepted at all. In an iframe only messages from the embedding window
