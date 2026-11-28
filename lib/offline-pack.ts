@@ -4,9 +4,13 @@ import {
   OFFLINE_PACK_FILES,
   OFFLINE_SHELL_ASSETS,
   buildOfflineMapHtml,
+  Sha256,
   isPmtilesV3,
+  manifestProblem,
+  packFileUrl,
   packManifestSchema,
   searchIndexSchema,
+  type OfflinePackFile,
   type OfflineRegionDef,
   type OfflineSearchIndex,
   type PackManifest,
@@ -23,22 +27,53 @@ const root = () => new Directory(Paths.document, "offline");
 const regionDir = (id: string) => new Directory(Paths.document, "offline", id);
 const shellDir = (id: string) =>
   new Directory(Paths.document, "offline", id, "shell");
+/** A new pack is assembled here and only becomes `<id>` once every file verifies. */
+const stagingName = (id: string) => `${id}.staging`;
+/** The previous pack is parked here for the moment of the swap. */
+const backupName = (id: string) => `${id}.old`;
+const sibling = (name: string) => new Directory(Paths.document, "offline", name);
 
-export function readInstalled(id: string): PackManifest | null {
+const deleteDir = (d: Directory) => {
+  if (d.exists) d.delete();
+};
+
+/**
+ * If the app stopped between parking the old pack and moving the new one in, put the
+ * old pack back so the user is never left with nothing (GEO-002).
+ */
+function recoverInterruptedSwap(id: string) {
+  const live = regionDir(id);
+  const old = sibling(backupName(id));
+  if (!old.exists) return;
+  if (!live.exists) old.rename(id);
+  else old.delete();
+}
+
+function readManifestIn(dir: Directory): PackManifest | null {
   try {
-    const f = new File(regionDir(id), "manifest.json");
+    const f = new File(dir, "manifest.json");
     if (!f.exists) return null;
     const manifest = packManifestSchema.parse(JSON.parse(f.textSync()));
+    if (manifestProblem(manifest)) return null;
     for (const name of OFFLINE_PACK_FILES) {
-      const file = new File(regionDir(id), name);
-      if (!file.exists || file.size !== manifest.files[name]?.bytes) return null;
+      const file = new File(dir, name);
+      if (!file.exists || file.size !== manifest.files[name].bytes) return null;
     }
     for (const asset of [...OFFLINE_SHELL_ASSETS, "map.html"])
-      if (!new File(shellDir(id), asset).exists) return null;
+      if (!new File(dir, "shell", asset).exists) return null;
     return manifest;
   } catch {
     return null;
   }
+}
+
+export function readInstalled(id: string): PackManifest | null {
+  try {
+    recoverInterruptedSwap(id);
+  } catch {
+    /* fall through and report what is there */
+  }
+  return readManifestIn(regionDir(id));
 }
 
 export function freeBytes() {
@@ -54,8 +89,11 @@ export function freeBytes() {
  * offline page tracks the current online map document. Small: about 450 KB.
  */
 export async function downloadShell(id: string, signal?: AbortSignal) {
+  await downloadShellInto(shellDir(id), signal);
+}
+
+async function downloadShellInto(dir: Directory, signal?: AbortSignal) {
   const base = getApiBaseUrl();
-  const dir = shellDir(id);
   if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
   const pairs: [string, string][] = [
     ["map.html", `${base}/api/nexora/map`],
@@ -80,57 +118,137 @@ export async function downloadShell(id: string, signal?: AbortSignal) {
   }
 }
 
+const HASH_CHUNK = 1 << 20;
+const nextTick = () => new Promise<void>((r) => setTimeout(r, 0));
+
+/**
+ * Streams a file through SHA-256 in 1 MB reads, yielding between chunks so the UI keeps
+ * drawing while a 50+ MB pack is checked.
+ */
+export async function sha256OfFile(
+  file: File,
+  signal?: AbortSignal,
+  onBytes?: (n: number) => void,
+) {
+  const hash = new Sha256();
+  const h = file.open();
+  try {
+    const size = file.size ?? 0;
+    let read = 0;
+    while (read < size) {
+      if (signal?.aborted) throw new Error("Download cancelled.");
+      const chunk = h.readBytes(Math.min(HASH_CHUNK, size - read));
+      if (chunk.length === 0) break;
+      hash.update(chunk);
+      read += chunk.length;
+      onBytes?.(chunk.length);
+      await nextTick();
+    }
+  } finally {
+    h.close();
+  }
+  return hash.hex();
+}
+
+function checkFormat(name: OfflinePackFile, file: File) {
+  if (name === "tiles.pmtiles") {
+    const h = file.open();
+    try {
+      if (!isPmtilesV3(h.readBytes(8)))
+        throw new Error("Tile pack is not a PMTiles v3 file.");
+    } finally {
+      h.close();
+    }
+  } else {
+    searchIndexSchema.parse(JSON.parse(file.textSync()));
+  }
+}
+
+/**
+ * Downloads a region into a staging folder, checks every file's size, sha256 and format
+ * against the manifest, then swaps it in. Any failure (network, cancel, corrupt file)
+ * deletes only the staging folder: an installed pack stays usable (GEO-002).
+ * Progress: downloading is 0–0.9, verifying 0.9–1.
+ */
 export async function downloadPack(
   region: OfflineRegionDef,
   manifest: PackManifest,
   onProgress: (fraction: number) => void,
   signal?: AbortSignal,
 ) {
-  const need = Object.values(manifest.files).reduce((a, f) => a + f.bytes, 0);
+  const problem = manifestProblem(manifest);
+  if (problem) throw new Error(problem);
+  const need = OFFLINE_PACK_FILES.reduce((a, n) => a + manifest.files[n].bytes, 0);
   const free = freeBytes();
   if (free != null && free < need * 1.2)
     throw new Error("Not enough free storage for this offline region.");
-  const dir = regionDir(region.id);
-  if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
-  const stale = new File(dir, "manifest.json");
-  if (stale.exists) stale.delete();
-  let done = 0;
-  for (const name of OFFLINE_PACK_FILES) {
-    const bytes = manifest.files[name].bytes;
-    const target = new File(dir, name);
-    if (target.exists) target.delete();
-    await File.downloadFileAsync(`${packBaseUrl()}/${region.id}/${name}`, target, {
-      idempotent: true,
-      signal,
-      onProgress: (p) => onProgress(Math.min(1, (done + p.bytesWritten) / need)),
-    });
-    const got = new File(dir, name);
-    if (got.size !== bytes) {
-      got.delete();
-      throw new Error(`Download of ${name} was incomplete. Try again.`);
+  const parent = root();
+  if (!parent.exists) parent.create({ intermediates: true, idempotent: true });
+  recoverInterruptedSwap(region.id);
+  const staging = sibling(stagingName(region.id));
+  deleteDir(staging);
+  staging.create({ intermediates: true, idempotent: true });
+  try {
+    let done = 0;
+    for (const name of OFFLINE_PACK_FILES) {
+      const bytes = manifest.files[name].bytes;
+      await File.downloadFileAsync(
+        packFileUrl(packBaseUrl(), region.id, name, manifest),
+        new File(staging, name),
+        {
+          idempotent: true,
+          signal,
+          onProgress: (p) =>
+            onProgress(0.9 * Math.min(1, (done + p.bytesWritten) / need)),
+        },
+      );
+      if (new File(staging, name).size !== bytes)
+        throw new Error(`Download of ${name} was incomplete. Try again.`);
+      done += bytes;
     }
-    if (name === "tiles.pmtiles") {
-      const h = got.open();
-      try {
-        if (!isPmtilesV3(h.readBytes(8))) throw new Error("Tile pack is not a PMTiles v3 file.");
-      } finally {
-        h.close();
-      }
-    } else {
-      searchIndexSchema.parse(JSON.parse(got.textSync()));
+    let hashed = 0;
+    for (const name of OFFLINE_PACK_FILES) {
+      const got = new File(staging, name);
+      const sha = await sha256OfFile(got, signal, (n) => {
+        hashed += n;
+        onProgress(0.9 + 0.1 * Math.min(1, hashed / need));
+      });
+      if (sha !== manifest.files[name].sha256)
+        throw new Error(`Downloaded ${name} is damaged (checksum mismatch). Try again.`);
+      checkFormat(name, got);
     }
-    done += bytes;
+    await downloadShellInto(new Directory(staging, "shell"), signal);
+    if (signal?.aborted) throw new Error("Download cancelled.");
+    const m = new File(staging, "manifest.json");
+    m.create();
+    m.write(JSON.stringify(manifest));
+    if (!readManifestIn(staging))
+      throw new Error("Offline pack could not be saved. Try again.");
+    swapIn(region.id);
+  } catch (e) {
+    try {
+      deleteDir(sibling(stagingName(region.id)));
+    } catch {
+      /* best effort; the next download clears it */
+    }
+    throw e;
   }
-  await downloadShell(region.id, signal);
-  const m = new File(dir, "manifest.json");
-  m.create();
-  m.write(JSON.stringify(manifest));
   onProgress(1);
 }
 
+/** old → <id>.old, staging → <id>, then drop the old one. Each step is a rename. */
+function swapIn(id: string) {
+  const live = regionDir(id);
+  const old = sibling(backupName(id));
+  deleteDir(old);
+  if (live.exists) live.rename(backupName(id));
+  sibling(stagingName(id)).rename(id);
+  deleteDir(sibling(backupName(id)));
+}
+
 export function removePack(id: string) {
-  const dir = regionDir(id);
-  if (dir.exists) dir.delete();
+  for (const d of [regionDir(id), sibling(stagingName(id)), sibling(backupName(id))])
+    deleteDir(d);
   const r = root();
   if (r.exists && r.list().length === 0) r.delete();
 }

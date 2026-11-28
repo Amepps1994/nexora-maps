@@ -160,7 +160,8 @@ export async function downloadRegion(id: string) {
   if (aborts.has(id)) return;
   const controller = new AbortController();
   aborts.set(id, controller);
-  if (state.mapPack?.regionId === id) {
+  const wasOpen = state.mapPack?.regionId === id;
+  if (wasOpen) {
     reader?.close();
     reader = null;
     set({ mapPack: null });
@@ -180,8 +181,10 @@ export async function downloadRegion(id: string) {
     await openMapPack(id);
   } catch (e) {
     const cancelled = controller.signal.aborted;
-    removePack(id);
-    scanInstalled();
+    // downloadPack only discards its staging copy, so an installed pack survives a
+    // failed or cancelled update (GEO-002). Reopen it if it was in use.
+    const installed = scanInstalled();
+    if (wasOpen && installed[id]) await openMapPack(id).catch(() => {});
     set({
       errors: {
         ...state.errors,
