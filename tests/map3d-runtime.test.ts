@@ -264,12 +264,25 @@ describe.skipIf(!executablePath)("MapLibre map page in Chromium", () => {
     expect(cam.bearing).toBeCloseTo(120, 0);
 
     // The user drags the map.
-    await page.mouse.move(200, 300);
-    await page.mouse.down();
-    await page.mouse.move(260, 360, { steps: 8 });
-    await page.mouse.move(320, 420, { steps: 8 });
-    await page.mouse.up();
-    const paused = await waitForMessage(page, "follow");
+    // MapLibre applies gestures on animation frames, so on a slow (SwiftShader) runner a
+    // quick drag can be lost before its first frame. Move a frame at a time, keep the
+    // button down until the page reports the pause, and try the gesture again if a cold
+    // renderer dropped it (the map did not move at all).
+    const frame = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r(null))));
+    const pausedMsg = async () => (await messages(page)).find((m) => m.type === "follow");
+    for (let attempt = 0; attempt < 4 && !(await pausedMsg()); attempt++) {
+      await page.mouse.move(200, 300);
+      await page.waitForTimeout(100 * attempt);
+      await page.mouse.down();
+      for (let i = 1; i <= 12 && !(await pausedMsg()); i++) {
+        await page.mouse.move(200 + i * 10, 300 + i * 10);
+        await frame();
+        await page.waitForTimeout(20 * attempt);
+      }
+      await page.mouse.up();
+      await frame();
+    }
+    const paused = await waitForMessage(page, "follow", 2000);
     expect(paused.paused).toBe(true);
     const afterPan = await settled(page);
     expect(afterPan.paused).toBe(true);
