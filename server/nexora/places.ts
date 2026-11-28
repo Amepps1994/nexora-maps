@@ -3,13 +3,14 @@
  *
  * Live nearby places from OpenStreetMap via the public Overpass API: free, no key, ODbL data.
  * Requests are snapped to ~500 m cells and cached (default 6 h) so a busy area costs one
- * upstream call; calls go one at a time with a gap (Overpass fair use), with a mirror tried
+ * upstream call (concurrent misses for one cell share a single call, V4-POI-03); every request,
+ * cached or not, counts toward the per-client limit (V4-POI-01); calls go one at a time with a gap (Overpass fair use), with a mirror tried
  * when the main instance fails, and LocationIQ Nearby as a last resort when a key is set.
  * No query text, coordinates or key are logged.
  */
 import type { Express } from "express";
 import { z } from "zod";
-import { DailyBudget, SearchCache, resolveGeocoder } from "./geocoder";
+import { SearchCache, resolveGeocoder, sharedProviderBudget } from "./geocoder";
 import { ProviderQueue, QueueFullError, RateLimiter } from "./routes";
 import {
   LOCATIONIQ_NEARBY_TAGS,
@@ -22,6 +23,7 @@ import {
   nearbyCell,
   nearestPlaces,
   overpassQuery,
+  upstreamRadiusM,
   type NearbyEntry,
   type PlaceCategory,
 } from "../../shared/nexora/places";
@@ -85,8 +87,10 @@ export function resolvePlacesFallback(env: Env = process.env) {
 export type PlacesFallback = NonNullable<ReturnType<typeof resolvePlacesFallback>>;
 
 /**
- * NEXORA_PLACES_FALLBACK_DAILY_BUDGET: fallback calls per UTC day (default 800). Together with
- * the search budget (default 4,000) this stays under LocationIQ's free 5,000 a day.
+ * NEXORA_PLACES_FALLBACK_DAILY_BUDGET: fallback calls per UTC day (default 800). It is a lane of
+ * the one budget for the LocationIQ key that address search also spends (`sharedProviderBudget`):
+ * 4,000 search + 800 places stays under LocationIQ's free 5,000 a day, and LocationIQ saying the
+ * day is spent stops both.
  */
 export const DEFAULT_PLACES_FALLBACK_DAILY_BUDGET = 800;
 export function placesFallbackDailyBudget(env: Env = process.env): number {
@@ -106,7 +110,8 @@ export function buildNearbyRequest(
   url.searchParams.set("lat", String(at[1]));
   url.searchParams.set("lon", String(at[0]));
   url.searchParams.set("tag", LOCATIONIQ_NEARBY_TAGS[category]);
-  url.searchParams.set("radius", String(PLACE_CATEGORIES[category].radiusM));
+  // The cell centre plus the largest offset of a caller in it (V4-POI-04).
+  url.searchParams.set("radius", String(upstreamRadiusM(category)));
   url.searchParams.set("limit", "50");
   url.searchParams.set("dedupe", "1");
   return url.toString();
@@ -117,6 +122,8 @@ const query = z.object({
   lat: z.coerce.number().min(-90).max(90),
   lon: z.coerce.number().min(-180).max(180),
 });
+
+type CellResult = { entries: NearbyEntry[]; attribution: string };
 
 class UpstreamError extends Error {
   constructor(readonly status: number) {
@@ -146,7 +153,7 @@ export function registerPlacesRoutes(
   const now = options.now ?? Date.now;
   const queue = new ProviderQueue("places", options.spacingMs ?? 1000, 5);
   const limiter = new RateLimiter(options.perMinute ?? 30, 60_000, 10_000, now);
-  const cache = new SearchCache<{ entries: NearbyEntry[]; attribution: string }>(
+  const cache = new SearchCache<CellResult>(
     options.cacheTtlMs ?? 6 * 3600_000,
     2000,
     now,
@@ -161,7 +168,22 @@ export function registerPlacesRoutes(
     options.fallbackSpacingMs ?? 1000,
     5,
   );
-  const fallbackBudget = new DailyBudget(placesFallbackDailyBudget(env), now);
+  const fallbackBudget = sharedProviderBudget(
+    app,
+    fallback?.key ?? "",
+    "places",
+    placesFallbackDailyBudget(env),
+    now,
+  );
+  /**
+   * V4-POI-03 single-flight: one upstream fetch per `category|cell` at a time. Requests that
+   * arrive while it runs wait for the same result; the fetch is cancelled only when every
+   * waiting client has gone, or when its own time budget runs out.
+   */
+  const inflight = new Map<
+    string,
+    { result: Promise<CellResult>; waiters: number; controller: AbortController }
+  >();
 
   /**
    * Try each Overpass endpoint, each capped at `attemptMs` so one hanging mirror cannot use
@@ -211,12 +233,22 @@ export function registerPlacesRoutes(
     signal: AbortSignal,
   ): Promise<NearbyEntry[]> {
     if (!fallback) throw new UpstreamError(503);
-    if (!fallbackBudget.take()) throw new UpstreamError(429);
+    // Fail fast when the day is spent; the call itself is reserved only once it starts, so a
+    // full queue or a cancelled wait never spends quota (V4-POI-03).
+    if (!fallbackBudget.available()) throw new UpstreamError(429);
     return fallbackQueue.run(signal, async () => {
-      const r = await fetch(buildNearbyRequest(fallback, category, cell), {
-        signal,
-        headers: { Accept: "application/json", "User-Agent": PLACES_USER_AGENT },
-      });
+      const reservation = fallbackBudget.reserve();
+      if (!reservation) throw new UpstreamError(429);
+      let r: Response;
+      try {
+        r = await fetch(buildNearbyRequest(fallback, category, cell), {
+          signal,
+          headers: { Accept: "application/json", "User-Agent": PLACES_USER_AGENT },
+        });
+      } finally {
+        // Sent (or possibly sent): counted, whatever the outcome.
+        reservation.commit();
+      }
       if (r.status === 404) return []; // LocationIQ answers "nothing nearby" with 404
       if (r.status === 429) {
         const text = await r.text().catch(() => "");
@@ -226,6 +258,37 @@ export function registerPlacesRoutes(
       if (!r.ok) throw new UpstreamError(r.status);
       return mapLocationIqNearby(category, await r.json());
     });
+  }
+
+  /** One upstream fetch for a cell: Overpass, then the LocationIQ fallback. */
+  async function fetchCell(
+    category: PlaceCategory,
+    cell: [number, number],
+    signal: AbortSignal,
+    started: number,
+  ): Promise<CellResult> {
+    const deadline = started + budgetMs;
+    try {
+      if (!overpassUrls(env).length) throw new UpstreamError(503);
+      const data = await fetchOverpass(overpassQuery(category, cell), signal, deadline);
+      return { entries: mapOverpassElements(category, data), attribution: PLACES_ATTRIBUTION };
+    } catch (e) {
+      if (signal.aborted || !fallback) throw e;
+      console.warn(
+        JSON.stringify({
+          event: "provider_fallback",
+          provider: "places",
+          from: "overpass",
+          class: failureClass(e, false),
+          ...(e instanceof UpstreamError ? { status: e.status } : {}),
+          durationMs: Date.now() - started,
+        }),
+      );
+      return {
+        entries: await fetchFallback(category, cell, signal),
+        attribution: fallback.attribution,
+      };
+    }
   }
 
   app.get("/api/nexora/places", async (req, res) => {
@@ -239,13 +302,23 @@ export function registerPlacesRoutes(
     }
     const { lat, lon } = parsed.data;
     const from: [number, number] = [lon, lat];
+    const radiusM = PLACE_CATEGORIES[category].radiusM;
+    // V4-POI-01: every request counts toward the client's limit, cache hits included.
+    const limit = limiter.check(req.ip || "guest");
+    if (limit.limited) {
+      res
+        .status(429)
+        .setHeader("Retry-After", String(limit.retryAfterS))
+        .json({ error: "Please wait a moment before browsing more places." });
+      return;
+    }
     const cell = nearbyCell(from);
     const key = `${category}|${cell.join(",")}`;
     const cached = cache.get(key);
     if (cached) {
       res.json({
         attribution: cached.attribution,
-        places: nearestPlaces(cached.entries, from),
+        places: nearestPlaces(cached.entries, from, undefined, radiusM),
       });
       return;
     }
@@ -255,53 +328,46 @@ export function registerPlacesRoutes(
         .json({ error: "Nearby places are switched off on this server." });
       return;
     }
-    const limit = limiter.check(req.ip || "guest");
-    if (limit.limited) {
-      res
-        .status(429)
-        .setHeader("Retry-After", String(limit.retryAfterS))
-        .json({ error: "Please wait a moment before browsing more places." });
-      return;
+    let flight = inflight.get(key);
+    // A flight everyone left is being cancelled: start a fresh one instead of joining it.
+    if (!flight || flight.controller.signal.aborted) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), budgetMs);
+      const result = fetchCell(category, cell, controller.signal, Date.now())
+        .then((r) => {
+          cache.set(key, r);
+          return r;
+        })
+        .finally(() => {
+          clearTimeout(timer);
+          if (inflight.get(key) === created) inflight.delete(key);
+        });
+      // Every waiter may leave before it settles; never leave a rejection unhandled.
+      result.catch(() => {});
+      const created = { result, waiters: 0, controller };
+      flight = created;
+      inflight.set(key, created);
     }
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), budgetMs);
+    const mine = flight;
+    mine.waiters += 1;
+    let left = false;
     res.on("close", () => {
-      if (!res.writableFinished) controller.abort();
-      clearTimeout(timer);
+      if (left || res.writableFinished) return;
+      left = true;
+      mine.waiters -= 1;
+      if (mine.waiters <= 0) mine.controller.abort();
     });
     const started = Date.now();
-    const deadline = started + budgetMs;
     try {
-      let entries: NearbyEntry[];
-      let attribution = PLACES_ATTRIBUTION;
-      try {
-        if (!overpassUrls(env).length) throw new UpstreamError(503);
-        const data = await fetchOverpass(
-          overpassQuery(category, cell),
-          controller.signal,
-          deadline,
-        );
-        entries = mapOverpassElements(category, data);
-      } catch (e) {
-        if (controller.signal.aborted || !fallback) throw e;
-        console.warn(
-          JSON.stringify({
-            event: "provider_fallback",
-            provider: "places",
-            from: "overpass",
-            class: failureClass(e, false),
-            ...(e instanceof UpstreamError ? { status: e.status } : {}),
-            durationMs: Date.now() - started,
-          }),
-        );
-        entries = await fetchFallback(category, cell, controller.signal);
-        attribution = fallback.attribution;
-      }
-      cache.set(key, { entries, attribution });
-      res.json({ attribution, places: nearestPlaces(entries, from) });
+      const { entries, attribution } = await mine.result;
+      if (res.writableEnded) return;
+      res.json({
+        attribution,
+        places: nearestPlaces(entries, from, undefined, radiusM),
+      });
     } catch (e) {
       if (res.headersSent || res.writableEnded) return;
-      const cls = failureClass(e, controller.signal.aborted);
+      const cls = failureClass(e, mine.controller.signal.aborted);
       console.warn(
         JSON.stringify({
           event: "provider_failure",
@@ -320,7 +386,10 @@ export function registerPlacesRoutes(
               : "Nearby places are unavailable right now.",
       });
     } finally {
-      clearTimeout(timer);
+      if (!left) {
+        left = true;
+        mine.waiters -= 1;
+      }
     }
   });
 }
