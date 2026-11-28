@@ -1,0 +1,1142 @@
+{
+ "schemaVersion": "3.0",
+ "prompt": "NEXORA Maps V5 post-update audit (reference snapshot aa06b2c; audited newer HEAD)",
+ "auditDate": "2026-11-28",
+ "repository": "Amepps1994/nexora-maps",
+ "reportPath": "docs/roadmap/reaudit-2026-11-28-cf35377/",
+ "head": "cf3537777b3f4f7a879244cc4c6118bbaf6727cc",
+ "branch": "main",
+ "comparedTo": {
+  "sha": "05eeaca66eb5d5d67af53688361bb96f327ace0e",
+  "source": "docs/roadmap/reaudit-2026-11-28-05eeaca/AUDIT_BASELINE.json",
+  "promptSnapshot": "aa06b2c (not on main; equivalent content is e1c7a98)"
+ },
+ "dirtyTreeState": "clean at audit start; only this directory added on branch claude/project-thread-y4392l",
+ "localBranchesPreserved": [
+  "wip/local-snap",
+  "release/1.3.0",
+  "release/1.3.2",
+  "fix/launch-location-prompt",
+  "claude/project-thread-2dxedb",
+  "claude/project-thread-gsieh1",
+  "claude/project-thread-j3yoa4"
+ ],
+ "appVersion": "1.3.2",
+ "packageVersion": "app-template 1.0.0",
+ "expoSdk": "58",
+ "latestApk": {
+  "easBuildId": "65fb32ed-3dca-4d50-80b8-aea79adf0090",
+  "version": "1.3.2",
+  "versionCode": 9,
+  "profile": "production-apk",
+  "gitCommit": "cf3537777b3f4f7a879244cc4c6118bbaf6727cc",
+  "sha256": null,
+  "ciRunAtBuildStart": "46174774433 still running"
+ },
+ "commands": [
+  {
+   "cmd": "tsc --noEmit",
+   "exit": 0,
+   "env": "Windows 11, Node 26"
+  },
+  {
+   "cmd": "vitest run",
+   "exit": 1,
+   "tests": 722,
+   "passed": 711,
+   "failed": 1,
+   "skipped": 10,
+   "failedFiles": [
+    "tests/server-routes.test.ts (afterAll timeout)",
+    "tests/nexora-nearby-anchor.test.ts (CRLF)"
+   ]
+  },
+  {
+   "cmd": "vitest run tests/server-routes.test.ts",
+   "exit": 0,
+   "tests": 58
+  },
+  {
+   "cmd": "CI run 46174774433",
+   "result": "success",
+   "tests": 722,
+   "passed": 722,
+   "browserTests": "map3d-runtime ran (10)"
+  },
+  {
+   "cmd": "lint",
+   "result": "not run locally (pnpm not on PATH); CI: 0 errors, 1 warning"
+  },
+  {
+   "cmd": "server build",
+   "result": "not run locally; CI pnpm build passed"
+  },
+  {
+   "cmd": "scratch sha256 bench",
+   "result": "50 MB 17-18 ms, 250 MB 86-87 ms"
+  }
+ ],
+ "capabilityStatus": {
+  "explore": "partial",
+  "search": "complete-online",
+  "nearby": "implemented-pending-device",
+  "plan": "complete",
+  "start": "implemented-pending-device",
+  "liveGuidance": "unverified-device",
+  "arrival": "unverified-device",
+  "offlineMap": "partial (emulator download+render pass)",
+  "offlineRouting": "missing",
+  "settings": "partial (About stale)",
+  "carDisplays": "unverified (DHU not run)",
+  "ios": "blocked"
+ },
+ "counts": {
+  "total_rows": 119,
+  "v4_carried": 102,
+  "v5_new": 17,
+  "by_status": {
+   "partial": 15,
+   "owner-check": 6,
+   "open": 29,
+   "blocked": 2,
+   "implemented-pending": 22,
+   "proposal": 13,
+   "alias": 4,
+   "verified-fixed": 28
+  },
+  "active_rows": 87,
+  "active_by_priority": {
+   "P0": 2,
+   "P1": 18,
+   "P2": 34,
+   "P3": 33
+  },
+  "v4_rows_status_now": {
+   "partial": 14,
+   "owner-check": 6,
+   "verified-fixed": 28,
+   "implemented-pending": 22,
+   "open": 19,
+   "proposal": 12,
+   "blocked": 1
+  },
+  "v5_rows_status": {
+   "alias": 4,
+   "open": 10,
+   "partial": 1,
+   "blocked": 1,
+   "proposal": 1
+  },
+  "changed_status_since_v4": 36
+ },
+ "aliases": {
+  "V4-REL-02": "DEBT-005",
+  "V5-REL-01": "QA-004",
+  "V5-REL-03": "V4-REL-03",
+  "V5-ARCH-01": "DEBT-005",
+  "V5-UX-01": "A11Y-001"
+ },
+ "items": [
+  {
+   "id": "QA-004",
+   "priority": "P0",
+   "status": "partial",
+   "v4Status": "open",
+   "workstream": "WS-L",
+   "phase": "1"
+  },
+  {
+   "id": "V4-REL-01",
+   "priority": "P0",
+   "status": "owner-check",
+   "v4Status": "owner-check",
+   "workstream": null,
+   "phase": "1"
+  },
+  {
+   "id": "V5-OFF-01",
+   "priority": "P1",
+   "status": "open",
+   "v4Status": "new",
+   "workstream": "WS-N",
+   "phase": "2"
+  },
+  {
+   "id": "V5-REL-02",
+   "priority": "P1",
+   "status": "open",
+   "v4Status": "new",
+   "workstream": "WS-L",
+   "phase": "0"
+  },
+  {
+   "id": "BUG-009",
+   "priority": "P1",
+   "status": "partial",
+   "v4Status": "open",
+   "workstream": null,
+   "phase": "1"
+  },
+  {
+   "id": "DEBT-005",
+   "priority": "P1",
+   "status": "owner-check",
+   "v4Status": "owner-check",
+   "workstream": null,
+   "phase": "3"
+  },
+  {
+   "id": "DOC-003",
+   "priority": "P1",
+   "status": "partial",
+   "v4Status": "partial",
+   "workstream": "WS-L",
+   "phase": "1"
+  },
+  {
+   "id": "GEO-003",
+   "priority": "P1",
+   "status": "partial",
+   "v4Status": "open",
+   "workstream": "WS-O",
+   "phase": "2"
+  },
+  {
+   "id": "QA-002",
+   "priority": "P1",
+   "status": "partial",
+   "v4Status": "partial",
+   "workstream": null,
+   "phase": "2"
+  },
+  {
+   "id": "SEC-013",
+   "priority": "P1",
+   "status": "owner-check",
+   "v4Status": "owner-check",
+   "workstream": null,
+   "phase": "0"
+  },
+  {
+   "id": "V4-REL-03",
+   "priority": "P1",
+   "status": "owner-check",
+   "v4Status": "owner-check",
+   "workstream": null,
+   "phase": "0"
+  },
+  {
+   "id": "V5-NAV-01",
+   "priority": "P1",
+   "status": "blocked",
+   "v4Status": "new",
+   "workstream": "1",
+   "phase": "Andrew + device tester"
+  },
+  {
+   "id": "BUG-001",
+   "priority": "P1",
+   "status": "implemented-pending",
+   "v4Status": "implemented-unverified",
+   "workstream": null,
+   "phase": "1"
+  },
+  {
+   "id": "BUG-010",
+   "priority": "P1",
+   "status": "implemented-pending",
+   "v4Status": "implemented-unverified",
+   "workstream": null,
+   "phase": "1"
+  },
+  {
+   "id": "V4-MAP-01",
+   "priority": "P1",
+   "status": "implemented-pending",
+   "v4Status": "open",
+   "workstream": null,
+   "phase": "2"
+  },
+  {
+   "id": "V4-MAP-02",
+   "priority": "P1",
+   "status": "implemented-pending",
+   "v4Status": "open",
+   "workstream": null,
+   "phase": "2"
+  },
+  {
+   "id": "V4-MAP-03",
+   "priority": "P1",
+   "status": "implemented-pending",
+   "v4Status": "open",
+   "workstream": null,
+   "phase": "2"
+  },
+  {
+   "id": "V4-MAP-04",
+   "priority": "P1",
+   "status": "implemented-pending",
+   "v4Status": "open",
+   "workstream": null,
+   "phase": "2"
+  },
+  {
+   "id": "V4-NAV-01",
+   "priority": "P1",
+   "status": "implemented-pending",
+   "v4Status": "open",
+   "workstream": null,
+   "phase": "1"
+  },
+  {
+   "id": "V4-POI-08",
+   "priority": "P1",
+   "status": "implemented-pending",
+   "v4Status": "open",
+   "workstream": null,
+   "phase": "1"
+  },
+  {
+   "id": "A11Y-001",
+   "priority": "P2",
+   "status": "open",
+   "v4Status": "open",
+   "workstream": null,
+   "phase": "1"
+  },
+  {
+   "id": "A11Y-003",
+   "priority": "P2",
+   "status": "open",
+   "v4Status": "open",
+   "workstream": null,
+   "phase": "2"
+  },
+  {
+   "id": "A11Y-004",
+   "priority": "P2",
+   "status": "open",
+   "v4Status": "open",
+   "workstream": null,
+   "phase": "2"
+  },
+  {
+   "id": "A11Y-005",
+   "priority": "P2",
+   "status": "open",
+   "v4Status": "open",
+   "workstream": null,
+   "phase": "2"
+  },
+  {
+   "id": "BUG-007",
+   "priority": "P2",
+   "status": "open",
+   "v4Status": "open",
+   "workstream": null,
+   "phase": "1"
+  },
+  {
+   "id": "BUG-008",
+   "priority": "P2",
+   "status": "open",
+   "v4Status": "open",
+   "workstream": null,
+   "phase": "1"
+  },
+  {
+   "id": "DEBT-003",
+   "priority": "P2",
+   "status": "open",
+   "v4Status": "open",
+   "workstream": null,
+   "phase": "3"
+  },
+  {
+   "id": "FEAT-001",
+   "priority": "P2",
+   "status": "open",
+   "v4Status": "open",
+   "workstream": null,
+   "phase": "1"
+  },
+  {
+   "id": "GEO-001",
+   "priority": "P2",
+   "status": "open",
+   "v4Status": "open",
+   "workstream": null,
+   "phase": "2"
+  },
+  {
+   "id": "PERF-001",
+   "priority": "P2",
+   "status": "open",
+   "v4Status": "open",
+   "workstream": null,
+   "phase": "2"
+  },
+  {
+   "id": "UX-002",
+   "priority": "P2",
+   "status": "open",
+   "v4Status": "open",
+   "workstream": null,
+   "phase": "2"
+  },
+  {
+   "id": "V5-MAP-01",
+   "priority": "P2",
+   "status": "open",
+   "v4Status": "new",
+   "workstream": "2",
+   "phase": "Developer"
+  },
+  {
+   "id": "V5-OFF-03",
+   "priority": "P2",
+   "status": "open",
+   "v4Status": "new",
+   "workstream": "2",
+   "phase": "Developer"
+  },
+  {
+   "id": "V5-POI-01",
+   "priority": "P2",
+   "status": "open",
+   "v4Status": "new",
+   "workstream": "WS-M",
+   "phase": "2"
+  },
+  {
+   "id": "V5-POI-02",
+   "priority": "P2",
+   "status": "open",
+   "v4Status": "new",
+   "workstream": "WS-M",
+   "phase": "2"
+  },
+  {
+   "id": "V5-UX-02",
+   "priority": "P2",
+   "status": "open",
+   "v4Status": "new",
+   "workstream": "1",
+   "phase": "Developer"
+  },
+  {
+   "id": "A11Y-002",
+   "priority": "P2",
+   "status": "partial",
+   "v4Status": "partial",
+   "workstream": null,
+   "phase": "2"
+  },
+  {
+   "id": "DEBT-002",
+   "priority": "P2",
+   "status": "partial",
+   "v4Status": "partial",
+   "workstream": null,
+   "phase": "2"
+  },
+  {
+   "id": "QA-001",
+   "priority": "P2",
+   "status": "partial",
+   "v4Status": "partial",
+   "workstream": null,
+   "phase": "0"
+  },
+  {
+   "id": "SEC-005",
+   "priority": "P2",
+   "status": "partial",
+   "v4Status": "partial",
+   "workstream": null,
+   "phase": "0"
+  },
+  {
+   "id": "SEC-011",
+   "priority": "P2",
+   "status": "partial",
+   "v4Status": "partial",
+   "workstream": "WS-M",
+   "phase": "2"
+  },
+  {
+   "id": "V4-POI-05",
+   "priority": "P2",
+   "status": "partial",
+   "v4Status": "open",
+   "workstream": "WS-M",
+   "phase": "2"
+  },
+  {
+   "id": "V5-QA-01",
+   "priority": "P2",
+   "status": "partial",
+   "v4Status": "new",
+   "workstream": "0",
+   "phase": "Developer"
+  },
+  {
+   "id": "FEAT-007",
+   "priority": "P2",
+   "status": "blocked",
+   "v4Status": "blocked",
+   "workstream": null,
+   "phase": "4"
+  },
+  {
+   "id": "A11Y-006",
+   "priority": "P2",
+   "status": "implemented-pending",
+   "v4Status": "implemented-unverified",
+   "workstream": null,
+   "phase": "1"
+  },
+  {
+   "id": "BUG-012",
+   "priority": "P2",
+   "status": "implemented-pending",
+   "v4Status": "implemented-unverified",
+   "workstream": null,
+   "phase": "1"
+  },
+  {
+   "id": "BUG-013",
+   "priority": "P2",
+   "status": "implemented-pending",
+   "v4Status": "implemented-unverified",
+   "workstream": null,
+   "phase": "1"
+  },
+  {
+   "id": "GEO-002",
+   "priority": "P2",
+   "status": "implemented-pending",
+   "v4Status": "open",
+   "workstream": null,
+   "phase": "2"
+  },
+  {
+   "id": "PRIV-001",
+   "priority": "P2",
+   "status": "implemented-pending",
+   "v4Status": "implemented-unverified",
+   "workstream": null,
+   "phase": "1"
+  },
+  {
+   "id": "V4-MAP-05",
+   "priority": "P2",
+   "status": "implemented-pending",
+   "v4Status": "open",
+   "workstream": null,
+   "phase": "2"
+  },
+  {
+   "id": "V4-POI-06",
+   "priority": "P2",
+   "status": "implemented-pending",
+   "v4Status": "open",
+   "workstream": null,
+   "phase": "2"
+  },
+  {
+   "id": "V4-POI-07",
+   "priority": "P2",
+   "status": "implemented-pending",
+   "v4Status": "open",
+   "workstream": null,
+   "phase": "2"
+  },
+  {
+   "id": "V4-FEAT-01",
+   "priority": "P2",
+   "status": "proposal",
+   "v4Status": "proposal",
+   "workstream": null,
+   "phase": "3"
+  },
+  {
+   "id": "V4-FEAT-02",
+   "priority": "P2",
+   "status": "proposal",
+   "v4Status": "proposal",
+   "workstream": null,
+   "phase": "3"
+  },
+  {
+   "id": "DEBT-007",
+   "priority": "P3",
+   "status": "open",
+   "v4Status": "open",
+   "workstream": null,
+   "phase": "3"
+  },
+  {
+   "id": "GEO-006",
+   "priority": "P3",
+   "status": "open",
+   "v4Status": "open",
+   "workstream": null,
+   "phase": "3"
+  },
+  {
+   "id": "PERF-003",
+   "priority": "P3",
+   "status": "open",
+   "v4Status": "open",
+   "workstream": null,
+   "phase": "4"
+  },
+  {
+   "id": "PRIV-003",
+   "priority": "P3",
+   "status": "open",
+   "v4Status": "open",
+   "workstream": null,
+   "phase": "3"
+  },
+  {
+   "id": "QA-005",
+   "priority": "P3",
+   "status": "open",
+   "v4Status": "open",
+   "workstream": null,
+   "phase": "3"
+  },
+  {
+   "id": "UX-006",
+   "priority": "P3",
+   "status": "open",
+   "v4Status": "open",
+   "workstream": null,
+   "phase": "3"
+  },
+  {
+   "id": "UX-008",
+   "priority": "P3",
+   "status": "open",
+   "v4Status": "open",
+   "workstream": null,
+   "phase": "3"
+  },
+  {
+   "id": "UX-011",
+   "priority": "P3",
+   "status": "open",
+   "v4Status": "open",
+   "workstream": null,
+   "phase": "3"
+  },
+  {
+   "id": "V5-OFF-02",
+   "priority": "P3",
+   "status": "open",
+   "v4Status": "new",
+   "workstream": "WS-N",
+   "phase": "4"
+  },
+  {
+   "id": "V5-OPS-01",
+   "priority": "P3",
+   "status": "open",
+   "v4Status": "new",
+   "workstream": "0",
+   "phase": "Developer"
+  },
+  {
+   "id": "V5-QA-02",
+   "priority": "P3",
+   "status": "open",
+   "v4Status": "new",
+   "workstream": "0",
+   "phase": "Developer"
+  },
+  {
+   "id": "DEBT-006",
+   "priority": "P3",
+   "status": "partial",
+   "v4Status": "partial",
+   "workstream": null,
+   "phase": "3"
+  },
+  {
+   "id": "DEBT-009",
+   "priority": "P3",
+   "status": "owner-check",
+   "v4Status": "owner-check",
+   "workstream": null,
+   "phase": "0"
+  },
+  {
+   "id": "DOC-002",
+   "priority": "P3",
+   "status": "partial",
+   "v4Status": "open",
+   "workstream": null,
+   "phase": "2"
+  },
+  {
+   "id": "OPS-005",
+   "priority": "P3",
+   "status": "owner-check",
+   "v4Status": "owner-check",
+   "workstream": null,
+   "phase": "0"
+  },
+  {
+   "id": "OPS-008",
+   "priority": "P3",
+   "status": "partial",
+   "v4Status": "open",
+   "workstream": "WS-L",
+   "phase": "0"
+  },
+  {
+   "id": "BUG-014",
+   "priority": "P3",
+   "status": "implemented-pending",
+   "v4Status": "implemented-unverified",
+   "workstream": null,
+   "phase": "1"
+  },
+  {
+   "id": "UX-001",
+   "priority": "P3",
+   "status": "implemented-pending",
+   "v4Status": "implemented-unverified",
+   "workstream": null,
+   "phase": "1"
+  },
+  {
+   "id": "UX-005",
+   "priority": "P3",
+   "status": "implemented-pending",
+   "v4Status": "implemented-unverified",
+   "workstream": null,
+   "phase": "1"
+  },
+  {
+   "id": "UX-007",
+   "priority": "P3",
+   "status": "implemented-pending",
+   "v4Status": "implemented-unverified",
+   "workstream": null,
+   "phase": "1"
+  },
+  {
+   "id": "UX-009",
+   "priority": "P3",
+   "status": "implemented-pending",
+   "v4Status": "implemented-unverified",
+   "workstream": null,
+   "phase": "1"
+  },
+  {
+   "id": "UX-010",
+   "priority": "P3",
+   "status": "implemented-pending",
+   "v4Status": "implemented-unverified",
+   "workstream": null,
+   "phase": "1"
+  },
+  {
+   "id": "FEAT-002",
+   "priority": "P3",
+   "status": "proposal",
+   "v4Status": "proposal",
+   "workstream": null,
+   "phase": "4"
+  },
+  {
+   "id": "FEAT-003",
+   "priority": "P3",
+   "status": "proposal",
+   "v4Status": "proposal",
+   "workstream": null,
+   "phase": "3"
+  },
+  {
+   "id": "FEAT-004",
+   "priority": "P3",
+   "status": "proposal",
+   "v4Status": "proposal",
+   "workstream": null,
+   "phase": "3"
+  },
+  {
+   "id": "FEAT-006",
+   "priority": "P3",
+   "status": "proposal",
+   "v4Status": "proposal",
+   "workstream": null,
+   "phase": "4"
+  },
+  {
+   "id": "FEAT-008",
+   "priority": "P3",
+   "status": "proposal",
+   "v4Status": "proposal",
+   "workstream": null,
+   "phase": "4"
+  },
+  {
+   "id": "I18N-001",
+   "priority": "P3",
+   "status": "proposal",
+   "v4Status": "proposal",
+   "workstream": null,
+   "phase": "4"
+  },
+  {
+   "id": "PRIV-002",
+   "priority": "P3",
+   "status": "proposal",
+   "v4Status": "proposal",
+   "workstream": null,
+   "phase": "3"
+  },
+  {
+   "id": "V4-FEAT-03",
+   "priority": "P3",
+   "status": "proposal",
+   "v4Status": "proposal",
+   "workstream": null,
+   "phase": "3"
+  },
+  {
+   "id": "V4-FEAT-04",
+   "priority": "P3",
+   "status": "proposal",
+   "v4Status": "proposal",
+   "workstream": null,
+   "phase": "3"
+  },
+  {
+   "id": "V4-FEAT-05",
+   "priority": "P3",
+   "status": "proposal",
+   "v4Status": "proposal",
+   "workstream": null,
+   "phase": "4"
+  },
+  {
+   "id": "V5-FEAT-06",
+   "priority": "P3",
+   "status": "proposal",
+   "v4Status": "new",
+   "workstream": "3",
+   "phase": "Andrew + developer"
+  },
+  {
+   "id": "V5-REL-01",
+   "priority": "P0",
+   "status": "alias",
+   "v4Status": "new",
+   "workstream": null,
+   "phase": "1"
+  },
+  {
+   "id": "V5-REL-03",
+   "priority": "P1",
+   "status": "alias",
+   "v4Status": "new",
+   "workstream": null,
+   "phase": "0"
+  },
+  {
+   "id": "V4-POI-01",
+   "priority": "P1",
+   "status": "verified-fixed",
+   "v4Status": "open",
+   "workstream": null,
+   "phase": "2"
+  },
+  {
+   "id": "V4-POI-03",
+   "priority": "P1",
+   "status": "verified-fixed",
+   "v4Status": "open",
+   "workstream": null,
+   "phase": "2"
+  },
+  {
+   "id": "V4-REL-04",
+   "priority": "P1",
+   "status": "verified-fixed",
+   "v4Status": "open",
+   "workstream": null,
+   "phase": "0"
+  },
+  {
+   "id": "V5-ARCH-01",
+   "priority": "P2",
+   "status": "alias",
+   "v4Status": "new",
+   "workstream": null,
+   "phase": "3"
+  },
+  {
+   "id": "V5-UX-01",
+   "priority": "P2",
+   "status": "alias",
+   "v4Status": "new",
+   "workstream": null,
+   "phase": "1"
+  },
+  {
+   "id": "V4-POI-02",
+   "priority": "P2",
+   "status": "verified-fixed",
+   "v4Status": "open",
+   "workstream": null,
+   "phase": "2"
+  },
+  {
+   "id": "V4-POI-04",
+   "priority": "P2",
+   "status": "verified-fixed",
+   "v4Status": "open",
+   "workstream": null,
+   "phase": "2"
+  },
+  {
+   "id": "BUG-006",
+   "priority": "P3",
+   "status": "verified-fixed",
+   "v4Status": "verified-fixed",
+   "workstream": null,
+   "phase": "2"
+  },
+  {
+   "id": "BUG-011",
+   "priority": "P3",
+   "status": "verified-fixed",
+   "v4Status": "verified-fixed",
+   "workstream": null,
+   "phase": "1"
+  },
+  {
+   "id": "BUG-015",
+   "priority": "P3",
+   "status": "verified-fixed",
+   "v4Status": "verified-fixed",
+   "workstream": null,
+   "phase": "2"
+  },
+  {
+   "id": "DEBT-001",
+   "priority": "P3",
+   "status": "verified-fixed",
+   "v4Status": "verified-fixed",
+   "workstream": null,
+   "phase": "2"
+  },
+  {
+   "id": "FEAT-005",
+   "priority": "P3",
+   "status": "verified-fixed",
+   "v4Status": "verified-fixed",
+   "workstream": null,
+   "phase": "2"
+  },
+  {
+   "id": "GEO-004",
+   "priority": "P3",
+   "status": "verified-fixed",
+   "v4Status": "verified-fixed",
+   "workstream": null,
+   "phase": "2"
+  },
+  {
+   "id": "GEO-007",
+   "priority": "P3",
+   "status": "verified-fixed",
+   "v4Status": "open",
+   "workstream": null,
+   "phase": "3"
+  },
+  {
+   "id": "OPS-001",
+   "priority": "P3",
+   "status": "verified-fixed",
+   "v4Status": "verified-fixed",
+   "workstream": null,
+   "phase": "2"
+  },
+  {
+   "id": "OPS-002",
+   "priority": "P3",
+   "status": "verified-fixed",
+   "v4Status": "verified-fixed",
+   "workstream": null,
+   "phase": "2"
+  },
+  {
+   "id": "OPS-006",
+   "priority": "P3",
+   "status": "verified-fixed",
+   "v4Status": "verified-fixed",
+   "workstream": null,
+   "phase": "2"
+  },
+  {
+   "id": "OPS-007",
+   "priority": "P3",
+   "status": "verified-fixed",
+   "v4Status": "verified-fixed",
+   "workstream": null,
+   "phase": "2"
+  },
+  {
+   "id": "PERF-004",
+   "priority": "P3",
+   "status": "verified-fixed",
+   "v4Status": "verified-fixed",
+   "workstream": null,
+   "phase": "2"
+  },
+  {
+   "id": "QA-003",
+   "priority": "P3",
+   "status": "verified-fixed",
+   "v4Status": "verified-fixed",
+   "workstream": null,
+   "phase": "2"
+  },
+  {
+   "id": "QA-006",
+   "priority": "P3",
+   "status": "verified-fixed",
+   "v4Status": "verified-fixed",
+   "workstream": null,
+   "phase": "2"
+  },
+  {
+   "id": "SEC-002",
+   "priority": "P3",
+   "status": "verified-fixed",
+   "v4Status": "verified-fixed",
+   "workstream": null,
+   "phase": "2"
+  },
+  {
+   "id": "SEC-006",
+   "priority": "P3",
+   "status": "verified-fixed",
+   "v4Status": "verified-fixed",
+   "workstream": null,
+   "phase": "2"
+  },
+  {
+   "id": "SEC-007",
+   "priority": "P3",
+   "status": "verified-fixed",
+   "v4Status": "verified-fixed",
+   "workstream": null,
+   "phase": "2"
+  },
+  {
+   "id": "SEC-008",
+   "priority": "P3",
+   "status": "verified-fixed",
+   "v4Status": "verified-fixed",
+   "workstream": null,
+   "phase": "2"
+  },
+  {
+   "id": "SEC-012",
+   "priority": "P3",
+   "status": "verified-fixed",
+   "v4Status": "verified-fixed",
+   "workstream": null,
+   "phase": "2"
+  },
+  {
+   "id": "UX-003",
+   "priority": "P3",
+   "status": "verified-fixed",
+   "v4Status": "verified-fixed",
+   "workstream": null,
+   "phase": "2"
+  },
+  {
+   "id": "UX-004",
+   "priority": "P3",
+   "status": "verified-fixed",
+   "v4Status": "verified-fixed",
+   "workstream": null,
+   "phase": "2"
+  },
+  {
+   "id": "V4-OPS-09",
+   "priority": "P3",
+   "status": "verified-fixed",
+   "v4Status": "open",
+   "workstream": null,
+   "phase": "2"
+  },
+  {
+   "id": "V4-PRIV-04",
+   "priority": "P3",
+   "status": "verified-fixed",
+   "v4Status": "open",
+   "workstream": null,
+   "phase": "2"
+  }
+ ],
+ "evidenceRefs": [
+  "E-01",
+  "E-02",
+  "E-03",
+  "E-04",
+  "E-05",
+  "E-06",
+  "E-07",
+  "E-08",
+  "E-09",
+  "E-10",
+  "E-11",
+  "E-12",
+  "E-13",
+  "E-14",
+  "E-15",
+  "E-16",
+  "E-17",
+  "E-18",
+  "E-19",
+  "E-20",
+  "E-21",
+  "E-22",
+  "E-23",
+  "E-24"
+ ],
+ "externalUnknowns": [
+  "Render auto-deploy after CI setting",
+  "Render deployed commit and health for cf35377",
+  "LocationIQ plan allowance",
+  "APK sha256 of build 9",
+  "physical-device results"
+ ],
+ "releaseGates": [
+  "G1 CI green on release commit before EAS build",
+  "G2 build commit + sha256 recorded",
+  "G3 LG-1..9 on physical Android (passenger)",
+  "G4 DHU R-11",
+  "G5 TalkBack R-5",
+  "G6 aapt permissions R-8",
+  "G7 owner decision V4-REL-01"
+ ],
+ "workstreams": {
+  "WS-L": "release/QA/CI/docs",
+  "WS-M": "places client attribution + quota decision",
+  "WS-N": "offline reliability",
+  "WS-O": "map lifecycle + About/identity copy",
+  "WS-P": "product discovery (docs only, after release)"
+ }
+}
