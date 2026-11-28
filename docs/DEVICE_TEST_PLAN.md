@@ -1,12 +1,123 @@
 # NEXORA Maps — device test plan and release gates
 
-Snapshot: 26 November 2026. **This is a plan, not test results. Every case below is NOT RUN unless the main agent attaches actual evidence.** Supplied TODO.md has no checked acceptance item. A foreground location implementation is described in plan.md but is not device-verified. No native live guidance, background navigation, offline graph, voice/car-display or production readiness is certified.
+Updated 28 November 2026 for **1.2.x and the next combined APK (1.3.0)**, from the V4 audit at `05eeaca`
+(`docs/roadmap/reaudit-2026-11-28-05eeaca/`, RELEASE_READINESS.md §3). **This is a plan, not test results.** Every
+case is NOT RUN unless a dated result with a recorded build commit sits next to it.
+
+## What changed since the 1.1.0 plan
+
+- **Start launches live GPS guidance by default** (PR #16, `ce8df0e`). There is no simulation in production
+  builds: simulation and test controls appear only in development builds or builds made with
+  `EXPO_PUBLIC_NEXORA_DEV_TOOLS=1`. Denying location no longer falls back to a simulation (LG-2).
+- The "LIVE GPS · UNVERIFIED FOR ROAD USE" banners were removed in the same PR, **before** LG-1 to LG-10 passed.
+  Whether a one-line "not yet validated for road use" notice returns is Andrew's decision (V4-REL-01); until LG-1
+  to LG-10 pass on a phone, live guidance is still unverified for road use whatever the screen says.
+- Nearby places (Overpass, with a LocationIQ fallback), the 3D map (MapLibre, OpenFreeMap) and the 2D/3D toggle are
+  new in 1.2.0 and have no device results (rows N-, S-, M-).
+- Every build now records its commit (V4-REL-04, [RELEASE.md](RELEASE.md)). A result only counts if the build's
+  commit is known.
 
 ## Safe execution and evidence
 
-Use the deterministic simulator, a controlled closed course or a passenger operating the device without distracting a driver. No handheld driver tests on public roads. Zero speed at a traffic light is not safely parked. Use synthetic/non-sensitive coordinates with hosted providers; honour the shared below-one-request/second OSRM test budget and normal-view OSM tile policy. Never benchmark/load-test public endpoints or bulk-download tiles.
+Run live guidance only as a passenger with someone else driving, while stopped, in a closed area, or on the emulator
+with mock GPX routes. No handheld driver tests on public roads; zero speed at a traffic light is not safely parked.
+Use synthetic or non-sensitive coordinates with hosted providers, keep to the shared below-one-request-per-second
+OSRM budget and normal-view tile use, and never load-test public endpoints, Overpass or LocationIQ.
 
-For every run record commit/build ID, date, tester, physical device/model, OS/build, Expo/development-build versus web environment, renderer/provider URLs/profile versions, connection condition, permission setting and fixture. Record expected/actual, pass/fail/blocked/not-run, command/logs with coordinates/tokens redacted, screenshot/video with consent, defect ID and retest evidence. Screenshots do not prove live guidance or backend authorisation. Attach command output and exit status rather than saying “tests pass”. Capture no private journeys or plates/faces.
+For every run record: the **build** (EAS build id, version, version code, commit from `extra.commit` and the APK
+sha256), date, tester, device model and OS version, emulator or physical, connection, permission setting, and the
+fixture (GPX file, test server). Record expected and actual, pass / fail / blocked / not run, logs with coordinates
+and tokens redacted, and a screenshot or video with consent. Save screenshots under `docs/screenshots/<build>/`.
+Screenshots do not prove live guidance or backend authorisation. Capture no private journeys, plates or faces.
+
+## Builds under test
+
+| Build | Commit | Version (code) | Where | Result so far |
+|---|---|---|---|---|
+| Combined `production-apk`, 28 Nov 2026 | `e2bd944` (PRs #2 to #8) | 1.0.0 | Andrew's x86_64 Android emulator | Smoke test passed: app opens, map loads, search and route planning work |
+| EAS `1a370f81-99c5-4847-ab17-7a4d543f53e8`, 28 Nov 2026 13:16 UTC | **not recorded** (built with `EAS_NO_VCS=1`; probably `05eeaca` or `79d5a6d`, unproven) | 1.2.0 (5) | Not recorded | No device rows run. Results on this build cannot be tied to a commit, so use it only for exploratory checks |
+| Next combined APK | `main` after WS-K, WS-G, WS-J, WS-H, WS-I | 1.3.0 | Not built yet | Run every row below on it |
+
+Add a row per build as described in [RELEASE.md](RELEASE.md) §3, including the CI / verify run for the commit.
+Older raw test output is kept, dated, in [evidence/](evidence/README.md) and is not a current result.
+
+## How to set up the emulator runs
+
+Install the APK (`adb install -r <file>.apk`). Open Extended controls → Location → Routes and import
+`docs/mock-gps/kings-cross-tate-modern.gpx`, or `kings-cross-tate-modern-detour.gpx`, which leaves the route after
+about 1.5 km. Set the emulator's single location to the GPX start before launching. Plan King's Cross → Tate Modern
+by car, tap **Start**, then play the route. For the Android Auto rows use the Desktop Head Unit
+([CAR_DISPLAYS.md](CAR_DISPLAYS.md)).
+
+## Live GPS guidance (production default)
+
+Status: **implemented, unverified for road use.** Verified so far only by unit tests and a mock-GPS drive in the web
+build (`docs/live-guidance-mock-drive-2026-11-27.json`). Foreground only: no background location or foreground
+service; the screen is kept awake. `hooks/use-live-guidance.ts` watches foreground location (BestForNavigation,
+1 s / 2 m), snaps each fix to the route (`shared/nexora/guidance.ts`) and speaks prompts with expo-speech (en-GB).
+Off-route needs accuracy ≤ 25 m, movement and 3 stable samples; fixes worse than 25 m, or none for 10 s, mark
+guidance degraded.
+
+| # | Case | Expected on 1.2.x / 1.3.0 | Items | Result |
+|---|---|---|---|---|
+| LG-1 | Start live guidance, allow location | First live start of a version shows the acknowledgement (and the road-use notice if V4-REL-01 adds one); then "Head <compass> on Euston Road", for example "Head west on Euston Road", is spoken and shown. No "Head left/right onto" | V4-REL-01, BUG-012, UX-003 | Mock web: pass. Device: not run |
+| LG-2 | Deny location at Start (and "Don't allow" permanently) | A toast explains that location is needed; the app stays in route preview; **no simulation is offered**; Settings can reopen the permission | DOC-003 | Not run |
+| LG-3 | Follow the route (mock GPX) | Distance and ETA fall; prompts such as "In 300 yards, turn left onto Southwark Street" at the right distances | BUG-010 | Mock web: pass. Device: not run |
+| LG-4 | Detour GPX | One "Off route. Finding a new route." after 3 fixes; a new route from the current position; guidance keeps going | BUG-007 | Mock web: pass. Device: not run |
+| LG-5 | Tunnel / GPS off for 10 s | "Weak GPS signal"; no off-route; recovers when fixes return | – | Unit: pass. Device: not run |
+| LG-6 | Voice toggle | "Voice on/off" silences and restores prompts; the Settings row reflects it | – | Not run |
+| LG-7 | Arrival | "Arrive at your destination", guidance ends, the location watch stops; the trip is saved without "simulated" wording | UX-002 | Mock web: pass. Device: not run |
+| LG-8 | Phone call / other audio during guidance | No crash; ducking behaviour recorded | – | Not run |
+| LG-9 | App backgrounded mid-route | Guidance stops updating (foreground only); resumes and catches up on return | BUG-013 | Not run |
+| LG-10 | iOS silent switch | Record whether prompts play | – | Blocked: no iOS build |
+
+Live guidance stays "unverified for road use" in every document and status until LG-1 to LG-10 pass on a physical
+Android phone (and iOS once there is an iOS build).
+
+## Nearby places, live start and 3D map (new in 1.2.0)
+
+| # | Case | Expected | Items | Result |
+|---|---|---|---|---|
+| N-1 | Location granted, cold start away from London (emulator location set to, say, Manchester) | Highlights and category chips are around the device's position; no request or result near King's Cross | V4-POI-08, BUG-009 | Not run |
+| N-2 | Browse Food while Overpass is unavailable (a test server with `NEXORA_OVERPASS_URL=off`) | LocationIQ results with their credit shown, or a clear error; never an empty list presented as "nothing nearby" | V4-POI-05 | Not run |
+| N-3 | Browse a category, pick a place before results arrive, then Directions | The route spinner stays until routes arrive; late nearby results do not replace the chosen place | V4-POI-07 | Not run |
+| N-4 | Nearby with location denied | Results are labelled with the area they are for (map centre), never presented as "near you" | V4-POI-08 | Not run |
+| S-1 | Live Start with the route origin about 5 km from the device | Offered "Route from your location" before guidance starts; no repeated "Off route" | V4-NAV-01 | Not run |
+| M-1 | Plan a route in 2D, switch to 3D | The whole route is in view | V4-MAP-01 | Not run |
+| M-2 | Pan the 3D map during guidance | The view stays where it was put until Recenter | V4-MAP-02 | Not run |
+| M-3 | 3D on a loop route (out and back) | The camera follows the road and does not flip | V4-MAP-03 | Not run |
+| M-4 | 3D with map tiles blocked, or switch theme while offline | Falls back to 2D with a notice; the route stays visible | V4-MAP-04 | Not run |
+| M-5 | 2D ↔ 3D toggle repeatedly, then end guidance | No blank map, no stuck loading state | V4-MAP-05 | Not run |
+
+## Carried-over checks from the 27 Nov sprint
+
+Run on the next combined APK. Screenshots taken before 1.1.0 show the old "Head left onto …" depart wording and the
+simulation banner, so retake them.
+
+| # | Item | Case | Expected | Last result |
+|---|---|---|---|---|
+| R-1 | BUG-001 | Let Render sleep 20+ min, then cold-launch | Waking notice at once; map, then search, within about a minute; no failed first request | Not run |
+| R-2 | BUG-008 | Android back key in idle, sheet open, preview and guidance | Idle exits, a sheet closes, guidance asks "End guidance?" | e2bd944: guidance case seen |
+| R-3 | BUG-009 | Clear app data, open the app twice | Onboarding shows once; "Use my location" works | Not run |
+| R-4 | UX-003 | Start live guidance twice, then install a build with a higher `version` | No acknowledgement on the second start; asked again after the bump (1.2.0 to 1.3.0) | Not run |
+| R-5 (A-1) | A11Y-001, A11Y-006, FEAT-001 | TalkBack on, voice muted, live trip on the mock GPX | Each new step announced once; the step list reads every step without the map | Not run |
+| R-6 | BUG-005 | Plan a route with left, right and U-turns | Arrow matches each turn | e2bd944: left and straight-on seen |
+| R-7 | BUG-007 | Detour GPX with the network throttled | New route within about 10 s or a clear message; guidance keeps going | Not run |
+| R-8 (P-1) | PRIV-001 | `aapt dump permissions <apk>` | No `RECORD_AUDIO` | Not run |
+| R-9 | SEC-002 | `adb shell am start -a android.intent.action.VIEW -d "manus265420090014141://oauth/callback?code=x"` | NEXORA's not-found screen; no login, no call to a Manus host | e2bd944: route present (fixed in 1.1.0) |
+| R-10 | UX-005, UX-009, UX-010 | Guidance X button; server waking while a sheet is open; first live start | X asks before ending; notice visible above sheets; no system permission dialog during guidance | Not run |
+| R-11 (C-1) | BUG-010, BUG-011, BUG-012 | Live mock GPX King's Cross → Tate Modern with the Android Auto DHU and the lock-screen card | Phone, step list, car screen and lock-screen card all show the next turn and the distance to it, not the step being driven | Not run |
+
+## Development-build checks (simulation)
+
+Only on a development build or one made with `EXPO_PUBLIC_NEXORA_DEV_TOOLS=1`; a production APK must not show any
+of these controls (check that too). Open as guest and deny location. Pick a clearly labelled London demo
+destination, set a manual origin and request a route. If no provider is reachable, the error shows; a synthetic
+fixture is only used when explicitly chosen, and synthetic routes are drawn dashed. Start **simulation**: a
+persistent simulation badge, no bottom tabs. Advance instructions and progress, inject labelled tunnel/drift,
+offline, off-route and closure fixture events, and check recovery and reroute explanations. Small ETA changes do
+not reroute; one unverified demo report cannot close a road. Manual reports are blocked while moving. Complete
+arrival and check that watchers and session state stop. No demo report may reach a live service.
 
 ## Minimum physical device matrix
 
@@ -24,12 +135,6 @@ Models/OS versions below are selection criteria, not devices tested or claims of
 | Car-display | Android Auto Desktop Head Unit, then a real car; CarPlay after Apple entitlement | Platform-specific UI, entitlements, interaction/audio restrictions | NOT RUN: Android Auto built (docs/CAR_DISPLAYS.md), untested; CarPlay blocked on Apple entitlement |
 
 Emulators/simulators support deterministic and layout checks but cannot substitute for GPS, Bluetooth, thermals, battery, native lifecycle or car-display validation. Use an approved development build for custom native modules; Expo Go/WebView preview is not proof that they work.
-
-## Reproducible P0 simulator scenario
-
-Open as guest and deny location. Select a clearly labelled London demo destination or coordinate pair, set a manual origin, then request a permitted configured test route. If no live provider is reachable, show the error; explicitly choose a synthetic fixture rather than silently swapping geometry. Check source/unknowns and only distinct returned alternatives. Select fewer-turns/relaxed only where real manoeuvre data supports the difference; no unsupported reliability/cost label. Lock the selected route and start **simulation** with a persistent badge and no bottom tabs.
-
-Advance instructions and progress, inject labelled tunnel/drift, offline, genuine off-route and closure fixture events, and check recovery/reroute explanations. Confirm small ETA oscillations do not reroute; a single unverified demo report cannot close a road. Manual report entry must be blocked while playback is moving; pause/end safely before using the local demo report workflow. Complete arrival/end and verify foreground watchers/session state stop. Save/home-work, opted-in history, local export/delete and restart must be checked if implemented. Sharing/revocation is skipped and recorded blocked unless an actual approved implementation exists. No demo report may reach a live service.
 
 ## Original acceptance cases and execution details
 
@@ -57,7 +162,7 @@ Replay repeated changes below max(180 seconds, 10% remaining time), above thresh
 
 ### ACC-06 — simulator and location confidence
 
-Check every state transition idle/planning/preview/navigating/degraded/offline/rerouting/arrived/ended, deterministic next turn/progress/arrival, start/end/recenter/mute actions and crash/restart minimal-session recovery. Inject drift/off-route/tunnel/GPS loss and network restore. Simulator label survives every state; engine/synthetic data provenance remains visible. Foreground marker tests cannot enable live native guidance. Status: NOT RUN.
+Check every state transition idle/planning/preview/navigating/degraded/offline/rerouting/arrived/ended, next turn/progress/arrival, start/end/recenter/mute actions and crash/restart minimal-session recovery. Inject drift/off-route/tunnel/GPS loss and network restore. Since 1.2.0 production builds start **live GPS** guidance; the deterministic simulator exists only in development builds (`DEV_TOOLS`), where its label must survive every state. Run the live half with mock GPX routes (LG-1 to LG-10 below) and the simulator half on a development build. Status: NOT RUN.
 
 ### ACC-07 — isolated community/moderation
 
@@ -98,74 +203,10 @@ Master-brief goals are not achieved measurements: route median <=2 s/p95 <=5 s o
 | G2 provider/licence | Profiles, geocoder, attribution/referrer/cache, restrictions, quotes/terms/processor register | Provider/licence owner | BLOCKED; hosted tests are not production |
 | G3 privacy/security | DPIA where needed, legal notice/contact, retention, export/delete, scans, ownership/admin tests | Privacy + security lead | BLOCKED; drafts only |
 | G4 device/accessibility | Named physical iOS/Android matrix, assistive tech, lifecycle/audio/battery evidence | Mobile QA + accessibility lead | BLOCKED; no physical results |
-| G5 native road guidance | Validated native SDK/graph, matching/voice/foreground-background safety, controlled field tests | Navigation safety lead | BLOCKED; simulation only |
+| G5 native road guidance | Validated native SDK/graph, matching/voice/foreground-background safety, controlled field tests | Navigation safety lead | BLOCKED; foreground live GPS guidance ships by default since 1.2.0 but LG-1 to LG-10 have no device results |
 | G6 offline graph | Offline-permitted source, local graph/index and full ACC-09 evidence | Offline engineering + QA | BLOCKED; no public tile downloads |
 | G7 live community | Licensed authority feeds, real RBAC admin, redacted audit, staffing/SLA/appeals | Moderation operations | BLOCKED; local demo only |
 | G8 car displays | Separate CarPlay/Android Auto entitlements, approved integrations/platform tests | Native/platform owner | BLOCKED: Android Auto code ready for DHU test; CarPlay needs Apple entitlement |
 | G9 public pilot/release | Approved pilot consent, all applicable gates, risk sign-off/rollback, store policy review and explicit release approval | Product/controller/release owner | NOT AUTHORISED |
 
 Roles must be assigned to actual people before beta. A gate stays blocked/not-run until proof exists; documentation or a working web preview cannot clear it. The main agent must update only the exact proved feature/subfeature, not an entire mixed paragraph after testing one control. Keep unverified advanced clauses discoverable and disabled.
-
-## Builds under test (updated 2026-11-28)
-
-| Build | Commit | Version | Where | Result so far |
-|---|---|---|---|---|
-| Combined `production-apk`, 28 Nov 2026 | `e2bd944` (PRs #2 to #8) | 1.0.0 | Andrew's x86_64 Android emulator | Smoke test passed: app opens, map loads, search and route planning work. EAS build id and version code still to be recorded here (see [RELEASE.md](RELEASE.md)). |
-| Next combined APK | `main` after WS-A to WS-F | 1.1.0 | Not built yet | Run the rows below, then LG-1 to LG-10 |
-
-Automated checks for the WS-F branch (28 Nov 2026, cloud clone, Node 22): `pnpm check` pass, `pnpm lint` no problems,
-`pnpm test` 22 files, 606 tests, all pass (after rebasing on main at c8ac668). These do not replace the emulator and device rows.
-
-### Checks added for the 27 Nov sprint (run on the next combined APK)
-
-Screenshots taken before WS-A (`docs/screenshots/live-guidance-*.png`, `planner-*.png` and the e2bd944 emulator
-set) show the old "Head left onto …" depart wording and a simulation banner that showed the step being driven.
-Retake them from the next combined APK and save them under `docs/screenshots/<build>/`.
-
-Each row names the backlog item from `docs/roadmap/reaudit-2026-11-28-e2bd944/`. Record build id, commit, device and
-date with each result.
-
-| # | Item | Case | Expected | e2bd944 APK | Next APK |
-|---|---|---|---|---|---|
-| R-1 | BUG-001 | Let Render sleep 20+ min, then cold-launch | Waking overlay appears at once; map, then search with LocationIQ, within about a minute; no failed first request | Not run | Not run |
-| R-2 | BUG-008 | Android back key in idle, sheet open, preview and guidance | Idle exits, a sheet closes, guidance asks "End guidance?" | Guidance case seen (End guidance? sheet) | Not run |
-| R-3 | BUG-009 | Clear app data, open the app twice | Onboarding shows once; "Use my location" works | Not run | Not run |
-| R-4 | UX-003 | Start live guidance twice, then install a build with a higher `version` | No acknowledgement on the second start; asked again after the version bump (1.0.0 to 1.1.0) | Not run | Not run |
-| R-5 | A11Y-001, A11Y-006, FEAT-001 | TalkBack on, voice muted, simulated trip | Each new step announced once; the step list reads every step without the map | Not run | Not run |
-| R-6 | BUG-005 | Plan a route with left, right and U-turns | Arrow matches each turn | Left and straight-on arrows seen | Not run |
-| R-7 | BUG-007 | Detour GPX (`docs/mock-gps/kings-cross-tate-modern-detour.gpx`) with the network throttled | New route within about 10 s or a clear message; guidance keeps going | Not run | Not run |
-| R-8 | PRIV-001 | `aapt dump permissions <apk>` | No `RECORD_AUDIO` | Not run | Not run |
-| R-9 | SEC-002 | `adb shell am start -a android.intent.action.VIEW -d "manus265420090014141://oauth/callback?code=x"` | Opens NEXORA's not-found screen; no login, no network call to a Manus host | Route still present (fixed in WS-F) | Not run |
-| R-11 | BUG-010, BUG-011, BUG-012 | Simulate King's Cross to Tate Modern; then live GPS with the Android Auto DHU or lock-screen card | First instruction reads "Head <compass> on <road>" with a straight-ahead arrow, never "Head left/right onto"; the simulation banner, step list, car screen and lock-screen card all show the next turn and the distance to it, not the step being driven | Old wording and banner behaviour (fixed in WS-A) | Not run |
-| R-10 | UX-005, UX-009, UX-010 | Guidance X button; server waking while a sheet is open; first live start | X asks before ending; banner visible above sheets; no system permission dialog during guidance | Not run | Not run |
-
-## Live GPS guidance and voice (added 2026-11-27)
-
-Status: **implemented, unverified for road use.** Verified so far only with mock GPS: 35 unit tests on the real
-King's Cross → Tate Modern OSRM route (`tests/nexora-guidance.test.ts`) and a full mock-GPS drive in the web build
-(`scripts/live-guidance-web-drive.js`, result in `docs/live-guidance-mock-drive-2026-11-27.json`). No physical-device
-or emulator run yet. Foreground only: no background location, no foreground service; the screen is kept awake.
-
-How it works: `hooks/use-live-guidance.ts` watches foreground location (BestForNavigation, 1 s / 2 m), snaps each
-fix to the route (`shared/nexora/guidance.ts`), and speaks prompts with expo-speech (en-GB). Off-route needs the
-same thresholds as `REROUTE_POLICY` (accuracy ≤ 25 m, moving, 3 stable samples); the candidate route is then put
-through `rerouteDecision()` unchanged. Fixes worse than 25 m, or none for 10 s, mark guidance degraded.
-
-Emulator test (Android): install a build that includes expo-speech, open Extended controls → Location → Routes,
-import `docs/mock-gps/kings-cross-tate-modern.gpx` (or `-detour.gpx`, which leaves the route at 1.5 km), plan
-King's Cross → Tate Modern by car with provider routes, tap **Start live GPS guidance**, then play the route.
-
-| # | Case | Expected | Result |
-|---|---|---|---|
-| LG-1 | Start live guidance, allow location | Banner "LIVE GPS · UNVERIFIED FOR ROAD USE", "Head <compass> on Euston Road" spoken, for example "Head west on Euston Road" (compass wording from WS-A, PR #10; e2bd944 and earlier said "Head left onto Euston Road") | Mock web: pass. Device: not run |
-| LG-2 | Deny location | Toast, stays in preview, simulation still offered | Not run |
-| LG-3 | Drive on route | Progress, distance and ETA fall; "In half a mile / 300 yards / Turn left onto Southwark Street" | Mock web: pass. Device: not run |
-| LG-4 | Detour GPX | "Off route. Finding a new route." after 3 fixes, new route from current position | Mock web: pass. Device: not run |
-| LG-5 | Tunnel / GPS off for 10 s | "Weak GPS signal", no off-route, recovers when fixes return | Unit: pass. Device: not run |
-| LG-6 | Voice toggle | "Voice on/off" silences and restores prompts; Settings row reflects it | Not run |
-| LG-7 | Arrival | "Arrive at your destination", "Live GPS guidance complete", location watch stops | Mock web: pass. Device: not run |
-| LG-8 | Phone call / other audio during guidance | Prompts do not crash; audio ducking behaviour recorded | Not run |
-| LG-9 | App backgrounded mid-route | Guidance stops updating (foreground only); resumes on return | Not run |
-| LG-10 | iOS silent switch | Record whether prompts play | Not run |
-
-Do not remove the "unverified for road use" labels until LG-1 to LG-10 pass on a physical iOS and Android device.

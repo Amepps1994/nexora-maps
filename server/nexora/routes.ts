@@ -4,7 +4,7 @@ import { mapDocument } from "./map-document";
 import { map3dDocument, map3dDocumentCsp } from "./map3d-document";
 import { geocoderSchema } from "../../shared/nexora/provider";
 import {
-  DailyBudget,
+  sharedProviderBudget,
   SearchCache,
   buildSearchRequest,
   geocoderDailyBudget,
@@ -315,7 +315,14 @@ export function registerNexoraRoutes(app: Express, options: NexoraRouteOptions =
     undefined,
     opts.now,
   );
-  const searchBudget = new DailyBudget(geocoderDailyBudget(), opts.now);
+  // V4-POI-03: one budget per geocoder key, shared with the nearby-places fallback (places.ts).
+  const searchBudget = sharedProviderBudget(
+    app,
+    resolveGeocoder()?.key ?? "",
+    "search",
+    geocoderDailyBudget(),
+    opts.now,
+  );
 
   /** Fetch JSON from a provider through its queue, bounded by the request's signal. */
   async function providerFetch(
@@ -636,7 +643,9 @@ export function registerNexoraRoutes(app: Express, options: NexoraRouteOptions =
       res.json({ attribution: geocoder.attribution, results: cached });
       return;
     }
-    if (!searchBudget.take()) {
+    // Reserved now, refunded below when the call never leaves the server (V4-POI-03).
+    const reservation = searchBudget.reserve();
+    if (!reservation) {
       res
         .status(503)
         .json({ error: "Search is busy today. Try again tomorrow.", budgetExhausted: true });
@@ -648,7 +657,11 @@ export function registerNexoraRoutes(app: Express, options: NexoraRouteOptions =
     let data: unknown;
     try {
       data = await providerFetch("search", url, scope.signal, headers);
+      reservation.commit();
     } catch (e) {
+      // A full queue never reached the provider; anything else may have, so it stays counted.
+      if (e instanceof QueueFullError) reservation.refund();
+      else reservation.commit();
       if (e instanceof ProviderError && isEmptyResultStatus(geocoder, e.status)) {
         searchCache.set(cacheKey, []);
         res.json({ results: [], attribution: geocoder.attribution });

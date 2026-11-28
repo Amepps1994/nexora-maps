@@ -181,14 +181,31 @@ export class SearchCache<T> {
 
 const utcDay = (t: number) => new Date(t).toISOString().slice(0, 10);
 
-/** Counts upstream calls per UTC day and refuses once the budget is spent. */
+/** One reserved upstream call. Settle it once: commit when the call was sent, refund when not. */
+export type BudgetReservation = {
+  /** The call reached (or may have reached) the provider: keep it counted. */
+  commit(): void;
+  /** The call never left the server (queue full, cancelled before start): give it back. */
+  refund(): void;
+};
+
+/**
+ * Counts upstream calls per UTC day and refuses once the budget is spent.
+ *
+ * V4-POI-03: callers `reserve()` a call right before it goes upstream and `refund()` it when it
+ * never did, so queue-full or cancelled requests do not leak quota. A budget can have a
+ * `parent` (one per provider key, see `sharedProviderBudget`): a reservation then counts in
+ * both, and the provider saying the day is spent stops every budget that shares the key.
+ */
 export class DailyBudget {
   private day: string;
   private used = 0;
   private exhausted = false;
   constructor(
-    readonly limit: number | null,
+    /** Calls allowed per UTC day; null is unlimited. Only the shared total is ever changed. */
+    public limit: number | null,
     private now: () => number = Date.now,
+    readonly parent: DailyBudget | null = null,
   ) {
     this.day = utcDay(now());
   }
@@ -200,27 +217,57 @@ export class DailyBudget {
       this.exhausted = false;
     }
   }
-  /** Reserve one upstream call. False means the budget is spent: do not call upstream. */
-  take(): boolean {
+  /** True when a call could be reserved now (nothing is reserved). */
+  available(): boolean {
     this.roll();
     if (this.exhausted) return false;
     if (this.limit !== null && this.used >= this.limit) return false;
+    return this.parent ? this.parent.available() : true;
+  }
+  /** Reserve one upstream call, or null when the budget (or its parent) is spent. */
+  reserve(): BudgetReservation | null {
+    if (!this.available()) return null;
+    const parent = this.parent?.reserve() ?? null;
+    if (this.parent && !parent) return null;
     this.used += 1;
-    return true;
+    const day = this.day;
+    let settled = false;
+    return {
+      commit: () => {
+        if (settled) return;
+        settled = true;
+        parent?.commit();
+      },
+      refund: () => {
+        if (settled) return;
+        settled = true;
+        parent?.refund();
+        this.roll();
+        // A reservation from a previous UTC day was already wiped by the roll.
+        if (this.day === day && this.used > 0) this.used -= 1;
+      },
+    };
+  }
+  /** Reserve and commit at once. False means the budget is spent: do not call upstream. */
+  take(): boolean {
+    const r = this.reserve();
+    r?.commit();
+    return r !== null;
   }
   /** The provider itself said the day's quota is gone (LocationIQ "Rate Limited Day"). */
   markExhausted() {
     this.roll();
     this.exhausted = true;
+    this.parent?.markExhausted();
   }
   snapshot() {
     this.roll();
     const remaining =
       this.limit === null
         ? null
-        : this.exhausted
-          ? 0
-          : Math.max(0, this.limit - this.used);
+        : this.available()
+          ? Math.max(0, this.limit - this.used)
+          : 0;
     const next = new Date(`${this.day}T00:00:00.000Z`);
     next.setUTCDate(next.getUTCDate() + 1);
     return {
@@ -230,4 +277,43 @@ export class DailyBudget {
       resetsAt: next.toISOString(),
     };
   }
+}
+
+/**
+ * V4-POI-03: one daily budget per provider key, shared by every route on the same server that
+ * spends that key (address search and the nearby-places fallback both use the LocationIQ key).
+ * Each route gets its own lane with its own sub-limit; the shared total is the sum of the lanes
+ * (null when any lane is unlimited), so the defaults stay 4,000 search + 800 places = 4,800,
+ * under LocationIQ's free 5,000 a day. Keyed by the server (`owner`, the Express app) so tests
+ * that build several apps never share counts. Budgets live in memory: a restart resets them
+ * (Render free sleeps when idle); the provider's own daily limit still applies on its side.
+ */
+const sharedBudgets = new WeakMap<
+  object,
+  Map<string, { total: DailyBudget; lanes: Map<string, DailyBudget> }>
+>();
+
+export function sharedProviderBudget(
+  owner: object,
+  providerKey: string,
+  lane: string,
+  limit: number | null,
+  now: () => number = Date.now,
+): DailyBudget {
+  let byKey = sharedBudgets.get(owner);
+  if (!byKey) sharedBudgets.set(owner, (byKey = new Map()));
+  let entry = byKey.get(providerKey);
+  if (!entry) {
+    entry = { total: new DailyBudget(0, now), lanes: new Map() };
+    byKey.set(providerKey, entry);
+  }
+  const existing = entry.lanes.get(lane);
+  if (existing) return existing;
+  const budget = new DailyBudget(limit, now, entry.total);
+  entry.lanes.set(lane, budget);
+  const limits = [...entry.lanes.values()].map((b) => b.limit);
+  entry.total.limit = limits.some((l) => l === null)
+    ? null
+    : (limits as number[]).reduce((a, b) => a + b, 0);
+  return budget;
 }

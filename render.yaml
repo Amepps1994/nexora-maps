@@ -10,6 +10,15 @@
 # (LocationIQ free plan is 5,000/day; "off" disables), NEXORA_SEARCH_CACHE_TTL_S=86400 (max
 # 172800, the free plan's 48 h caching limit; 0 disables), NEXORA_SEARCH_PER_MINUTE=15,
 # NEXORA_ROUTES_PER_MINUTE=15, NEXORA_PROVIDER_MAX_QUEUED=5, NEXORA_TRUST_PROXY=1.
+# Nearby places (V4-OPS-09; optional, dashboard only, defaults shown): NEXORA_OVERPASS_URL
+# (comma-separated Overpass endpoints tried in order; default overpass-api.de then the
+# overpass.private.coffee mirror; "off" disables Overpass), NEXORA_PLACES_FALLBACK (LocationIQ
+# Nearby with the NEXORA_GEOCODER_KEY when Overpass fails; "off" disables it),
+# NEXORA_PLACES_FALLBACK_DAILY_BUDGET=800. The fallback and address search share one daily
+# budget per LocationIQ key (4,000 + 800 = 4,800, under the free 5,000/day); a "Rate Limited Day"
+# reply from LocationIQ stops both until the next UTC day. Counters are in memory and reset
+# when the free instance restarts. Places are limited to 30 requests per client per minute,
+# cache hits included, and cached for 6 h per ~500 m cell.
 services:
   - type: web
     name: nexora-api

@@ -2,7 +2,7 @@
   "schema_version": "1.0.0",
   "generated_at": "2026-11-26",
   "reviewed_at": "2026-11-28",
-  "reviewed_against": "main @ e2bd944 plus the WS-F client cleanup branch; see docs/roadmap/reaudit-2026-11-28-e2bd944/ROADMAP_RECONCILIATION.md",
+  "reviewed_against": "main @ 05eeaca (1.2.0); see docs/roadmap/reaudit-2026-11-28-05eeaca/ROADMAP_RECONCILIATION.md. Earlier review: e2bd944, docs/roadmap/reaudit-2026-11-28-e2bd944/ROADMAP_RECONCILIATION.md",
   "project": "NEXORA Maps",
   "source": {
     "path": "docs/MASTER_PROMPT.txt",
@@ -456,7 +456,7 @@
         "optional account sync"
       ],
       "state": "requires provider/approval",
-      "state_basis": "Requirement baseline only: plan.md describes intent and TODO.md remains unchecked; no implementation/test evidence inspected for this clause.",
+      "state_basis": "Requirement baseline only: plan.md describes intent and TODO.md remains unchecked; no implementation/test evidence inspected for this clause. 28 Nov 2026 V4 review at 05eeaca (DOC-003): live nearby places (/api/nexora/places, Overpass with a LocationIQ Nearby fallback) replace the demo catalogue for chips and highlights (PRs #17, #20). Open findings V4-POI-01 to V4-POI-08; no device results (DEVICE_TEST_PLAN N-1 to N-4). Rich place data, reviews and saved lists remain unbuilt. State unchanged.",
       "acceptance_criterion": "Verify every clause of the verbatim original requirement, at its gated phase. Show source/freshness and unknown fields; no invented businesses/reviews/prices; saved lists/privacy/provider retention verified.",
       "effort_estimate_person_days": {
         "min": 15,
@@ -464,7 +464,10 @@
         "type": "planning estimate, not promise",
         "scope": "Full paragraph across applicable phases; overlaps other requirements and is not additive."
       },
-      "evidence": []
+      "evidence": [
+        "docs/roadmap/reaudit-2026-11-28-05eeaca/ROADMAP_RECONCILIATION.md",
+        "docs/DEVICE_TEST_PLAN.md"
+      ]
     },
     {
       "id": "F3.2-01",
@@ -1284,7 +1287,7 @@
         "later native guidance and speed/lanes sources"
       ],
       "state": "planned",
-      "state_basis": "Requirement baseline only: plan.md describes intent and TODO.md remains unchecked; no implementation/test evidence inspected for this clause. 28 Nov 2026 review at e2bd944 (PRs #3-#8 plus the WS-F client cleanup; DOC-003): The Android back key closes a sheet or asks 'End guidance?' during guidance (BUG-008), and the turn list can be read as a step list (FEAT-001). Unit tested and seen on the e2bd944 emulator APK. Still open: the guidance X button ends without a confirm (UX-005), and back from idle is not checked on an emulator. State unchanged.",
+      "state_basis": "Requirement baseline only: plan.md describes intent and TODO.md remains unchecked; no implementation/test evidence inspected for this clause. 28 Nov 2026 review at e2bd944 (PRs #3-#8 plus the WS-F client cleanup; DOC-003): The Android back key closes a sheet or asks 'End guidance?' during guidance (BUG-008), and the turn list can be read as a step list (FEAT-001). Unit tested and seen on the e2bd944 emulator APK. Still open: the guidance X button ends without a confirm (UX-005), and back from idle is not checked on an emulator. State unchanged. 28 Nov 2026 V4 review at 05eeaca (DOC-003): the active navigation screen now runs live GPS guidance by default; simulation controls appear only in development builds. No device results yet (DEVICE_TEST_PLAN LG-1 to LG-10). State unchanged.",
       "acceptance_criterion": "Verify every clause of the verbatim original requirement, at its gated phase. Persistent simulation badge; next turn/progress/mute/end/recenter, no tabs; unknown speed/limit and safety gates.",
       "effort_estimate_person_days": {
         "min": 5,
@@ -1296,7 +1299,9 @@
         "components/nexora/screen-logic.ts",
         "components/nexora/StepList.tsx",
         "tests/nexora-screens.test.ts",
-        "docs/roadmap/reaudit-2026-11-28-e2bd944/ROADMAP_RECONCILIATION.md"
+        "docs/roadmap/reaudit-2026-11-28-e2bd944/ROADMAP_RECONCILIATION.md",
+        "docs/roadmap/reaudit-2026-11-28-05eeaca/ROADMAP_RECONCILIATION.md",
+        "docs/DEVICE_TEST_PLAN.md"
       ]
     },
     {
@@ -2022,7 +2027,7 @@
         "later native device tests"
       ],
       "state": "planned",
-      "state_basis": "Requirement baseline only: plan.md describes intent and TODO.md remains unchecked; no implementation/test evidence inspected for this clause. 28 Nov 2026 review at e2bd944 (PRs #3-#8 plus the WS-F client cleanup; DOC-003): Live GPS guidance no longer arrives on the first fix of a round trip (BUG-003). Live guidance remains foreground only and unverified for road use until LG-1 to LG-10 in docs/DEVICE_TEST_PLAN.md pass on a phone. State unchanged.",
+      "state_basis": "Requirement baseline only: plan.md describes intent and TODO.md remains unchecked; no implementation/test evidence inspected for this clause. 28 Nov 2026 review at e2bd944 (PRs #3-#8 plus the WS-F client cleanup; DOC-003): Live GPS guidance no longer arrives on the first fix of a round trip (BUG-003). Live guidance remains foreground only and unverified for road use until LG-1 to LG-10 in docs/DEVICE_TEST_PLAN.md pass on a phone. State unchanged. 28 Nov 2026 V4 review at 05eeaca (DOC-003): since 1.2.0 Start launches live GPS guidance by default (PR #16) and the simulator is available only in development builds (DEV_TOOLS). The 'unverified for road use' banners were removed before LG-1 to LG-10 ran (V4-REL-01, owner decision). The device test plan now tests the live half with mock GPX routes and the simulator half on development builds. State unchanged.",
       "acceptance_criterion": "Verify every clause of the verbatim original requirement, at its gated phase. Position/next turn/arrival/drift/recovery explicit simulation; actual native navigation not verified before tests.",
       "effort_estimate_person_days": {
         "min": 1,
@@ -2034,7 +2039,9 @@
         "shared/nexora/guidance.ts",
         "hooks/use-live-guidance.ts",
         "tests/nexora-guidance.test.ts",
-        "docs/roadmap/reaudit-2026-11-28-e2bd944/ROADMAP_RECONCILIATION.md"
+        "docs/roadmap/reaudit-2026-11-28-e2bd944/ROADMAP_RECONCILIATION.md",
+        "docs/roadmap/reaudit-2026-11-28-05eeaca/ROADMAP_RECONCILIATION.md",
+        "docs/DEVICE_TEST_PLAN.md"
       ]
     },
     {
@@ -2469,7 +2476,7 @@
         "per-layer licences/coverage"
       ],
       "state": "requires provider/approval",
-      "state_basis": "Phased scope requires the listed provider, native, data or approval gate; no evidence of a passed gate. Parent remains verbatim.",
+      "state_basis": "Phased scope requires the listed provider, native, data or approval gate; no evidence of a passed gate. Parent remains verbatim. 28 Nov 2026 V4 review at 05eeaca (DOC-003): a 3D map page (vendored MapLibre GL with OpenFreeMap tiles), a follow camera and a 2D/3D toggle with fallback to 2D shipped in PR #19. Open findings V4-MAP-01 to V4-MAP-05; no device results (DEVICE_TEST_PLAN M-1 to M-5). Not a licensed immersive or photorealistic map. State unchanged.",
       "acceptance_criterion": "Every enabled layer is genuinely licensed and available with attribution; unsupported styles disabled. All related constraints in the preserved parent paragraph also apply.",
       "effort_estimate_person_days": {
         "min": 10,
@@ -2477,7 +2484,10 @@
         "type": "planning estimate, not promise",
         "scope": "This focused slice overlaps parent and other entries; not additive."
       },
-      "evidence": []
+      "evidence": [
+        "docs/roadmap/reaudit-2026-11-28-05eeaca/ROADMAP_RECONCILIATION.md",
+        "docs/DEVICE_TEST_PLAN.md"
+      ]
     },
     {
       "id": "MAP-IMMERSIVE",
@@ -3554,7 +3564,7 @@
         "Physical iOS/Android permission/accuracy/end-of-trip tests"
       ],
       "state": "implemented but unverified",
-      "state_basis": "plan.md line 13 explicitly says native foreground location is implemented but not device-verified. Code and tests were not inspected; do not extend this state to native live guidance.",
+      "state_basis": "plan.md line 13 explicitly says native foreground location is implemented but not device-verified. Code and tests were not inspected; do not extend this state to native live guidance. 28 Nov 2026 V4 review at 05eeaca (DOC-003): foreground live GPS guidance is the production default since 1.2.0; still foreground only and unverified for road use until LG-1 to LG-10 pass on a phone. State unchanged.",
       "acceptance_criterion": "On physical iOS/Android, prove contextual deny/allow/revoke, accuracy/age and separate simulated marker; trip end stops watchers. Native live road guidance stays blocked.",
       "effort_estimate_person_days": {
         "min": 2,
@@ -3567,7 +3577,9 @@
           "path": "plan.md",
           "line": 13,
           "kind": "unverified implementation statement, not test evidence"
-        }
+        },
+        "docs/roadmap/reaudit-2026-11-28-05eeaca/ROADMAP_RECONCILIATION.md",
+        "docs/DEVICE_TEST_PLAN.md"
       ]
     },
     {
@@ -3672,6 +3684,7 @@
       "priority": "P0",
       "dependency": "Simulator is prominently labelled; physical native guidance blocked",
       "state": "demo only",
+      "state_basis": "28 Nov 2026 V4 review at 05eeaca (DOC-003): simulation is now reachable only in development builds or builds made with EXPO_PUBLIC_NEXORA_DEV_TOOLS=1 (lib/dev-tools.ts); production builds start live GPS guidance. State unchanged.",
       "acceptance_criterion": "Simulator is prominently labelled; physical native guidance blocked",
       "effort_estimate_person_days": {
         "min": 1,
@@ -3681,7 +3694,9 @@
       },
       "evidence": [
         "shared/nexora/session.ts",
-        "tests/nexora-session.test.ts"
+        "tests/nexora-session.test.ts",
+        "docs/roadmap/reaudit-2026-11-28-05eeaca/ROADMAP_RECONCILIATION.md",
+        "docs/DEVICE_TEST_PLAN.md"
       ]
     },
     {
@@ -3768,6 +3783,7 @@
       "priority": "P0",
       "dependency": "139 tests pass, 1 starter auth test skipped; bundle export not native artifact",
       "state": "implemented/tested",
+      "state_basis": "28 Nov 2026 (DOC-002): the 139-test output is a dated 26 Nov 2026 snapshot, moved to docs/evidence/2026-11-26/; current results come from the CI verify check on each commit. State unchanged.",
       "acceptance_criterion": "139 tests pass, 1 starter auth test skipped; bundle export not native artifact",
       "effort_estimate_person_days": {
         "min": 1,
@@ -3776,10 +3792,11 @@
         "scope": "Scoped subset only, not whole mixed parent requirement"
       },
       "evidence": [
-        "docs/test-output.txt",
+        "docs/evidence/2026-11-26/test-output.txt",
         "docs/typecheck-output.txt",
         "docs/lint-output.txt",
-        "docs/expo-export-output.txt"
+        "docs/expo-export-output.txt",
+        "docs/evidence/README.md"
       ]
     },
     {
