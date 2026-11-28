@@ -55,7 +55,10 @@ Each APK carries the git commit it was built from in `extra.commit` (`app.config
 
 Builds are therefore uploaded **from git**, not with `EAS_NO_VCS=1` (which is why build 5, 1.2.0, has
 `gitCommitHash: null` and no known source). `eas.json` sets `cli.requireCommit: true`, so EAS refuses to build while
-there are uncommitted changes: what is built is exactly the commit that is recorded. Showing the commit in
+there are uncommitted changes: what is built is exactly the commit that is recorded. Since V5-REL-02 the config also fails
+closed: on the EAS worker (`EAS_BUILD=true`) a `production-apk` build whose commit is `unknown` stops with
+"NEXORA release guard (V5-REL-02)" instead of producing an untraceable APK. The guard does not run when the config is
+evaluated on the PC or for the `preview` profile. Showing the commit in
 Settings is a one-line follow-up in `components/nexora/Panels.tsx`.
 
 ### Cut a build
@@ -69,8 +72,15 @@ git switch main
 git pull
 git status            # must say "nothing to commit, working tree clean"
 git rev-parse HEAD    # note this SHA
+gh run list --commit (git rev-parse HEAD) --workflow CI   # wait until verify is "completed  success"
 npx.cmd eas-cli build -p android --profile production-apk --non-interactive --no-wait
 ```
+
+**Wait for green CI on the exact commit before building (V5-REL-02).** Build 9 (1.3.2) was started 27 seconds after
+CI began on `cf35377`, so it was built before anyone knew the commit passed. Run
+`gh run list --commit <sha> --workflow CI` (or open Actions on GitHub and filter by the SHA) and start the EAS build
+only when the `verify` run for that SHA shows **completed / success**. A run on a different commit, a run still in
+progress, or a cancelled run does not count. Note its **CI run id** (the number in the run URL) for the build row.
 
 Use `--profile preview` for a branch test build (switch to the branch instead of `main`, and push it first so the
 commit exists on GitHub).
@@ -86,7 +96,8 @@ After the build finishes, add a row to "Builds under test" in [DEVICE_TEST_PLAN.
   (or `gitCommitHash` from `eas build:view <id> --json`),
 - version and version code shown on the EAS build page,
 - APK sha256, from the downloaded file: `Get-FileHash -Algorithm SHA256 <file>.apk` (PowerShell) or
-  `sha256sum <file>.apk`,
+  `sha256sum <file>.apk`; record it before installing, and check it again on any copy that is shared,
+- CI run id of the green `verify` run on that commit (from `gh run list --commit <sha>`),
 - date, and the emulator or phone it was installed on.
 
 **Roll back the APK** by reinstalling the previous build: open the earlier build id on expo.dev

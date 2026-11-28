@@ -71,21 +71,58 @@ const indexes = new Map<string, OfflineSearchIndex>();
 const aborts = new Map<string, AbortController>();
 let reader: TileReader | null = null;
 
-async function openMapPack(id: string) {
+/**
+ * V5-OFF-03: a per-region generation, bumped whenever a region's files are removed or
+ * replaced, and one for the active map pack, bumped by every open. An async load only
+ * publishes its result if neither moved while it waited, so a slow open or index load
+ * cannot bring back a deleted region or replace the region the user switched to.
+ */
+const generations = new Map<string, number>();
+let packGeneration = 0;
+const generation = (id: string) => generations.get(id) ?? 0;
+function bumpGeneration(id: string) {
+  generations.set(id, generation(id) + 1);
+}
+
+/** Opens a region's offline map. Resolves false when a newer open or a delete won. */
+export async function openMapPack(id: string): Promise<boolean> {
   const region = OFFLINE_REGIONS.find((r) => r.id === id);
-  if (!region) return;
+  if (!region) return false;
+  const gen = generation(id);
+  const pack = ++packGeneration;
+  const current = () => gen === generation(id) && pack === packGeneration;
+  loadSearchIndex(id)
+    .then((ix) => {
+      if (gen === generation(id)) indexes.set(id, ix);
+    })
+    .catch(() => {
+      if (gen === generation(id)) indexes.delete(id);
+    });
   try {
     const html = await loadOfflineMapHtml(region);
+    if (!current()) return false;
     reader?.close();
+    reader = null;
     const r = openTileReader(id);
     reader = r;
     set({ mapPack: { regionId: id, html, read: r.read } });
+    return true;
   } catch {
-    set({ mapPack: null });
+    if (current()) {
+      reader?.close();
+      reader = null;
+      set({ mapPack: null });
+    }
+    return false;
   }
-  loadSearchIndex(id)
-    .then((ix) => indexes.set(id, ix))
-    .catch(() => indexes.delete(id));
+}
+
+/** Closes the open map pack and cancels any open still in flight. */
+function closeMapPack() {
+  packGeneration++;
+  reader?.close();
+  reader = null;
+  set({ mapPack: null });
 }
 
 function scanInstalled() {
@@ -138,12 +175,20 @@ async function start() {
   if (first) await openMapPack(first);
   await refreshCatalog();
   // Keep the offline map page in step with the current online map document.
-  if (first && !state.catalogError)
+  if (first && !state.catalogError) {
+    const gen = generation(first);
     downloadShell(first)
-      .then(() => openMapPack(first))
+      .then(() => {
+        // Only reopen if the region was not deleted or replaced meanwhile, and the user
+        // is still on it (or on nothing).
+        const still = gen === generation(first) && state.installed[first];
+        const onIt = !state.mapPack || state.mapPack.regionId === first;
+        if (still && onIt) return openMapPack(first);
+      })
       .catch(() => {
         /* keep the shell already on the device */
       });
+  }
 }
 
 export async function downloadRegion(id: string) {
@@ -161,11 +206,10 @@ export async function downloadRegion(id: string) {
   const controller = new AbortController();
   aborts.set(id, controller);
   const wasOpen = state.mapPack?.regionId === id;
-  if (wasOpen) {
-    reader?.close();
-    reader = null;
-    set({ mapPack: null });
-  }
+  // The files are about to be replaced: drop any load still in flight for this region.
+  bumpGeneration(id);
+  const gen = generation(id);
+  if (wasOpen) closeMapPack();
   set({
     progress: { ...state.progress, [id]: 0 },
     errors: { ...state.errors, [id]: "" },
@@ -178,13 +222,15 @@ export async function downloadRegion(id: string) {
       controller.signal,
     );
     scanInstalled();
-    await openMapPack(id);
+    // Deleted while the last step finished: leave it closed.
+    if (gen === generation(id)) await openMapPack(id);
   } catch (e) {
     const cancelled = controller.signal.aborted;
     // downloadPack only discards its staging copy, so an installed pack survives a
     // failed or cancelled update (GEO-002). Reopen it if it was in use.
     const installed = scanInstalled();
-    if (wasOpen && installed[id]) await openMapPack(id).catch(() => {});
+    if (wasOpen && installed[id] && gen === generation(id) && !state.mapPack)
+      await openMapPack(id).catch(() => false);
     set({
       errors: {
         ...state.errors,
@@ -207,12 +253,10 @@ export function cancelDownload(id: string) {
 }
 
 export function deleteRegion(id: string) {
+  // Bump first, so no pending open or index load for this region can publish afterwards.
+  bumpGeneration(id);
   cancelDownload(id);
-  if (state.mapPack?.regionId === id) {
-    reader?.close();
-    reader = null;
-    set({ mapPack: null });
-  }
+  if (state.mapPack?.regionId === id) closeMapPack();
   indexes.delete(id);
   removePack(id);
   scanInstalled();
@@ -234,6 +278,9 @@ export function searchOffline(query: string, near?: Coord): Place[] {
     out.push(...searchOfflineIndex(ix, query, near));
   return out.slice(0, 8);
 }
+
+/** Current store snapshot, for tests and non-React callers. */
+export const getOfflineState = () => state;
 
 export function useOfflineRegions() {
   const s = useSyncExternalStore(subscribe, () => state);

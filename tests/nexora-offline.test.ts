@@ -3,6 +3,7 @@ import express from "express";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -30,11 +31,95 @@ import {
 // expo-file-system's File/Directory over a real temp folder, so lib/offline-pack.ts runs
 // unchanged in node. Only the members offline-pack.ts uses are implemented.
 const fsMock = vi.hoisted(() => {
-  const state = { docRoot: "", apiBase: "", downloads: [] as string[], corrupt: "" as string };
-  return { state };
+  const state = {
+    docRoot: "",
+    apiBase: "",
+    downloads: [] as string[],
+    corrupt: "" as string,
+    // V5-OFF-01: throw on the Nth call of one operation, to simulate a failed write or rename.
+    fault: null as null | { op: "create" | "write" | "rename"; n: number },
+    calls: { create: 0, write: 0, rename: 0 },
+    onDownload: null as null | ((url: string) => void),
+  };
+  const hit = (op: "create" | "write" | "rename") => {
+    state.calls[op]++;
+    if (state.fault?.op === op && state.calls[op] === state.fault.n)
+      throw new Error(`injected ${op} failure #${state.fault.n}`);
+  };
+  return { state, hit };
 });
 vi.mock("@/constants/oauth", () => ({ getApiBaseUrl: () => fsMock.state.apiBase }));
-vi.mock("@/shared/nexora/offline", async () => await import("../shared/nexora/offline"));
+vi.mock("@/shared/nexora/offline", async () => {
+  const real = await import("../shared/nexora/offline");
+  // A second region so the hook tests can switch regions; only the hook reads this list.
+  const testtown = { id: "testtown", name: "Test Town", bbox: [0, 0, 1, 1] as [number, number, number, number], minZoom: 0, maxZoom: 14 };
+  return { ...real, OFFLINE_REGIONS: [...real.OFFLINE_REGIONS, testtown] };
+});
+
+// hooks/use-offline-regions.ts over a scripted lib, so each async step can be held open.
+const hookMock = vi.hoisted(() => {
+  type Deferred<T> = { promise: Promise<T>; resolve: (v: T) => void; reject: (e: unknown) => void };
+  const deferred = <T,>(): Deferred<T> => {
+    let resolve!: (v: T) => void;
+    let reject!: (e: unknown) => void;
+    const promise = new Promise<T>((a, b) => {
+      resolve = a;
+      reject = b;
+    });
+    return { promise, resolve, reject };
+  };
+  const m = {
+    deferred,
+    html: [] as { id: string; d: Deferred<string> }[],
+    index: [] as { id: string; d: Deferred<unknown> }[],
+    download: null as null | Deferred<void>,
+    installed: {} as Record<string, unknown>,
+    opened: [] as string[],
+    closed: [] as string[],
+    removed: [] as string[],
+    reset() {
+      m.html = [];
+      m.index = [];
+      m.download = null;
+      m.installed = {};
+      m.opened = [];
+      m.closed = [];
+      m.removed = [];
+    },
+  };
+  return m;
+});
+vi.mock("@react-native-async-storage/async-storage", () => ({
+  default: { getItem: async () => null, setItem: async () => {} },
+}));
+vi.mock("@/lib/offline-pack", () => ({
+  offlineSupported: true,
+  readInstalled: (id: string) => hookMock.installed[id] ?? null,
+  removePack: (id: string) => {
+    hookMock.removed.push(id);
+    delete hookMock.installed[id];
+  },
+  downloadShell: async () => {},
+  downloadPack: async (_r: unknown, _m: unknown, _p: unknown, signal?: AbortSignal) => {
+    hookMock.download = hookMock.deferred<void>();
+    signal?.addEventListener("abort", () => hookMock.download?.reject(new Error("Download cancelled.")));
+    return hookMock.download.promise;
+  },
+  loadOfflineMapHtml: (r: { id: string }) => {
+    const d = hookMock.deferred<string>();
+    hookMock.html.push({ id: r.id, d });
+    return d.promise;
+  },
+  loadSearchIndex: (id: string) => {
+    const d = hookMock.deferred<unknown>();
+    hookMock.index.push({ id, d });
+    return d.promise;
+  },
+  openTileReader: (id: string) => {
+    hookMock.opened.push(id);
+    return { read: () => id, close: () => hookMock.closed.push(id) };
+  },
+}));
 vi.mock("expo-file-system", async () => {
   const nodePath = await import("node:path");
   const fs = await import("node:fs");
@@ -55,6 +140,7 @@ vi.mock("expo-file-system", async () => {
       fs.rmSync(this.uri, { recursive: true });
     }
     rename(name: string) {
+      fsMock.hit("rename");
       const to = nodePath.join(nodePath.dirname(this.uri), name);
       if (fs.existsSync(to)) throw new Error("Destination exists");
       fs.renameSync(this.uri, to);
@@ -82,9 +168,11 @@ vi.mock("expo-file-system", async () => {
       return this.textSync();
     }
     create() {
+      fsMock.hit("create");
       fs.writeFileSync(this.uri, "");
     }
     writeSync(t: string) {
+      fsMock.hit("write");
       fs.writeFileSync(this.uri, t);
     }
     delete() {
@@ -121,6 +209,7 @@ vi.mock("expo-file-system", async () => {
         body[body.length - 1] ^= 0xff; // same size, different bytes
       }
       fs.writeFileSync(dest.uri, body);
+      fsMock.state.onDownload?.(url);
       return dest;
     }
   }
@@ -345,6 +434,7 @@ function writePack(dir: string, tag: string) {
 }
 
 describe("offline pack integrity (GEO-002, GEO-007)", () => {
+  let shellVersion = "shell-v1";
   let server: Server;
   let base = "";
   let dataDir = "";
@@ -358,7 +448,7 @@ describe("offline pack integrity (GEO-002, GEO-007)", () => {
     const { registerOfflineRoutes } = await import("../server/nexora/offline");
     const app = express();
     registerOfflineRoutes(app);
-    app.get("/api/nexora/map", (_q, r) => { r.send("<html>window.nexoraTileLayer</html>"); });
+    app.get("/api/nexora/map", (_q, r) => { r.send(`<html>window.nexoraTileLayer ${shellVersion}</html>`); });
     app.get("/api/nexora/map-assets/:a", (q, r) => { r.send(`/*${q.params.a}*/`); });
     server = app.listen(0);
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -376,6 +466,9 @@ describe("offline pack integrity (GEO-002, GEO-007)", () => {
     fsMock.state.docRoot = docRoot;
     fsMock.state.downloads = [];
     fsMock.state.corrupt = "";
+    fsMock.state.fault = null;
+    fsMock.state.onDownload = null;
+    shellVersion = "shell-v1";
   });
 
   const lib = () => import("../lib/offline-pack");
@@ -464,6 +557,120 @@ describe("offline pack integrity (GEO-002, GEO-007)", () => {
     expect(r.headers.get("cache-control")).toBe("no-store");
   });
 
+  // V5-OFF-01: a shell refresh is staged in shell.next and only swapped in once valid.
+  const shellDirs = () =>
+    readdirSync(path.join(docRoot, "offline", "london")).filter((n) => n.startsWith("shell")).sort();
+
+  it("refreshes the shell through shell.next and leaves only shell behind", async () => {
+    const { downloadPack, downloadShell, loadOfflineMapHtml } = await lib();
+    await downloadPack(region, writePack(london(), "v1"), () => {});
+    expect(await loadOfflineMapHtml(region)).toContain("shell-v1");
+    shellVersion = "shell-v2";
+    await downloadShell("london");
+    expect(await loadOfflineMapHtml(region)).toContain("shell-v2");
+    expect(shellDirs()).toEqual(["shell"]);
+  });
+
+  for (const op of ["create", "write", "rename"] as const) {
+    it(`keeps the old shell when a ${op} fails at any step of a refresh`, async () => {
+      const { downloadPack, downloadShell, loadOfflineMapHtml, readInstalled } = await lib();
+      await downloadPack(region, writePack(london(), "v1"), () => {});
+      shellVersion = "shell-v2";
+      let failures = 0;
+      for (let n = 1; n < 50; n++) {
+        fsMock.state.calls = { create: 0, write: 0, rename: 0 };
+        fsMock.state.fault = { op, n };
+        const ok = await downloadShell("london").then(() => true, (e: Error) => {
+          expect(e.message).toContain(`injected ${op} failure`);
+          return false;
+        });
+        fsMock.state.fault = null;
+        if (ok) break; // n is past the last call of this kind: the refresh went through
+        failures++;
+        expect(await loadOfflineMapHtml(region)).toContain("shell-v1");
+        expect(readInstalled("london")?.source).toBe("v1.pmtiles");
+        expect(shellDirs()).toEqual(["shell"]);
+      }
+      expect(failures).toBeGreaterThan(op === "rename" ? 1 : 4);
+      expect(await loadOfflineMapHtml(region)).toContain("shell-v2");
+    });
+  }
+
+  it("refuses a shell whose files are empty and keeps the installed one", async () => {
+    const { downloadPack, downloadShell, loadOfflineMapHtml } = await lib();
+    await downloadPack(region, writePack(london(), "v1"), () => {});
+    const realFetch = globalThis.fetch;
+    const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (u, init) =>
+      String(u).includes("pmtiles.js") ? new Response("") : realFetch(u, init),
+    );
+    try {
+      await expect(downloadShell("london")).rejects.toThrow(/pmtiles\.js was empty/);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await loadOfflineMapHtml(region)).toContain("shell-v1");
+    expect(shellDirs()).toEqual(["shell"]);
+  });
+
+  it("restores shell.prev on the next launch if the app stopped between the renames", async () => {
+    const { downloadPack, loadOfflineMapHtml, readInstalled } = await lib();
+    await downloadPack(region, writePack(london(), "v1"), () => {});
+    const dir = path.join(docRoot, "offline", "london");
+    // Killed after shell → shell.prev, with a half-written shell.next.
+    renameSync(path.join(dir, "shell"), path.join(dir, "shell.prev"));
+    mkdirSync(path.join(dir, "shell.next"));
+    writeFileSync(path.join(dir, "shell.next", "map.html"), "half");
+    expect(readInstalled("london")?.source).toBe("v1.pmtiles");
+    expect(shellDirs()).toEqual(["shell"]);
+    expect(await loadOfflineMapHtml(region)).toContain("shell-v1");
+  });
+
+  it("keeps the new shell if the app stopped before dropping shell.prev", async () => {
+    const { downloadPack, downloadShell, loadOfflineMapHtml } = await lib();
+    await downloadPack(region, writePack(london(), "v1"), () => {});
+    const dir = path.join(docRoot, "offline", "london");
+    cpSync(path.join(dir, "shell"), path.join(docRoot, "prev-copy"), { recursive: true });
+    shellVersion = "shell-v2";
+    await downloadShell("london");
+    renameSync(path.join(docRoot, "prev-copy"), path.join(dir, "shell.prev"));
+    expect(await loadOfflineMapHtml(region)).toContain("shell-v2");
+    expect(shellDirs()).toEqual(["shell"]);
+  });
+
+  it("does not create a shell for a region that is not installed", async () => {
+    const { downloadShell } = await lib();
+    await expect(downloadShell("london")).rejects.toThrow(/not installed/);
+    expect(existsSync(path.join(docRoot, "offline"))).toBe(false);
+  });
+
+  it("leaves no files when the region is deleted mid-download (V5-OFF-03)", async () => {
+    const { downloadPack, removePack, readInstalled } = await lib();
+    const ac = new AbortController();
+    fsMock.state.onDownload = () => {
+      fsMock.state.onDownload = null;
+      ac.abort();
+      removePack("london");
+    };
+    await expect(downloadPack(region, writePack(london(), "v1"), () => {}, ac.signal)).rejects.toThrow();
+    expect(readInstalled("london")).toBeNull();
+    expect(existsSync(path.join(docRoot, "offline"))).toBe(false);
+  });
+
+  it("hashes each server file once for concurrent catalogue requests (V5-OFF-02)", async () => {
+    writePack(london(), "v1");
+    const { sha256File } = await import("../server/nexora/offline");
+    const p = path.join(london(), "tiles.pmtiles");
+    const st = statSync(p);
+    const a = sha256File(p, st.size, st.mtimeMs + 0.5);
+    const b = sha256File(p, st.size, st.mtimeMs + 0.5);
+    expect(a).toBe(b);
+    expect(await a).toBe(createHash("sha256").update(readFileSync(p)).digest("hex"));
+    const lists = await Promise.all(
+      [1, 2, 3].map(async () => (await fetch(`${base}/api/nexora/offline/regions`)).json()),
+    );
+    expect(lists.every((d) => d.regions[0].available)).toBe(true);
+  });
+
   it("serves the file an app built for, so a stale manifest cannot mix builds", async () => {
     const m1 = writePack(london(), "v1");
     writePack(london(), "v2");
@@ -471,5 +678,108 @@ describe("offline pack integrity (GEO-002, GEO-007)", () => {
     await expect(downloadPack(region, m1, () => {})).rejects.toThrow(/409/);
     expect(readInstalled("london")).toBeNull();
     expect(statSync(london()).isDirectory()).toBe(true);
+  });
+});
+
+// V5-OFF-03: a slow open or index load must not publish after a delete or a switch.
+describe("offline region store generations (V5-OFF-03)", () => {
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+  const store = async () => {
+    vi.resetModules();
+    return await import("../hooks/use-offline-regions");
+  };
+  beforeEach(() => hookMock.reset());
+
+  it("drops a map open that finishes after the region was deleted", async () => {
+    const s = await store();
+    hookMock.installed.london = {};
+    const open = s.openMapPack("london");
+    s.deleteRegion("london");
+    hookMock.html[0].d.resolve("<html>london</html>");
+    expect(await open).toBe(false);
+    expect(s.getOfflineState().mapPack).toBeNull();
+    expect(hookMock.opened).toEqual([]);
+    expect(hookMock.removed).toEqual(["london"]);
+  });
+
+  it("drops a search index that loads after the region was deleted", async () => {
+    const s = await store();
+    const open = s.openMapPack("london");
+    hookMock.html[0].d.resolve("<html>london</html>");
+    expect(await open).toBe(true);
+    s.deleteRegion("london");
+    hookMock.index[0].d.resolve({ region: "london", entries: [["Waterloo", "train_station", -0.11, 51.5]] });
+    await flush();
+    expect(s.searchOffline("Waterloo")).toEqual([]);
+    expect(s.getOfflineState().mapPack).toBeNull();
+    expect(hookMock.closed).toEqual(["london"]);
+  });
+
+  it("keeps the region the user switched to when an older open finishes last", async () => {
+    const s = await store();
+    const first = s.openMapPack("london");
+    const second = s.openMapPack("testtown");
+    hookMock.html[1].d.resolve("<html>testtown</html>");
+    expect(await second).toBe(true);
+    hookMock.html[0].d.resolve("<html>london</html>");
+    expect(await first).toBe(false);
+    expect(s.getOfflineState().mapPack?.regionId).toBe("testtown");
+    expect(hookMock.opened).toEqual(["testtown"]);
+  });
+
+  it("does not clear the current map when an older open fails", async () => {
+    const s = await store();
+    const first = s.openMapPack("london");
+    const second = s.openMapPack("testtown");
+    hookMock.html[1].d.resolve("<html>testtown</html>");
+    await second;
+    hookMock.html[0].d.reject(new Error("shell missing"));
+    expect(await first).toBe(false);
+    expect(s.getOfflineState().mapPack?.regionId).toBe("testtown");
+  });
+
+  it("leaves the map closed when a region is deleted during its download", async () => {
+    const s = await store();
+    const manifest = writePack(mkdtempSync(path.join(tmpdir(), "nexora-hook-")), "v1");
+    const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      Response.json({ regions: [{ id: "london", available: true, manifest }] }),
+    );
+    try {
+      await s.refreshCatalog();
+    } finally {
+      spy.mockRestore();
+    }
+    const dl = s.downloadRegion("london");
+    await flush();
+    expect(hookMock.download).not.toBeNull();
+    s.deleteRegion("london");
+    await dl;
+    expect(s.getOfflineState().mapPack).toBeNull();
+    expect(s.getOfflineState().progress).toEqual({});
+    expect(s.getOfflineState().errors.london).toBe("Download cancelled.");
+    expect(hookMock.html).toEqual([]);
+    expect(hookMock.removed).toEqual(["london"]);
+  });
+
+  it("does not open a pack whose download finished just after a delete", async () => {
+    const s = await store();
+    const manifest = writePack(mkdtempSync(path.join(tmpdir(), "nexora-hook-")), "v1");
+    const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      Response.json({ regions: [{ id: "london", available: true, manifest }] }),
+    );
+    try {
+      await s.refreshCatalog();
+    } finally {
+      spy.mockRestore();
+    }
+    const dl = s.downloadRegion("london");
+    await flush();
+    const d = hookMock.download!;
+    // The last step completed before the cancel could reach it.
+    d.resolve();
+    s.deleteRegion("london");
+    await dl;
+    expect(hookMock.html).toEqual([]);
+    expect(s.getOfflineState().mapPack).toBeNull();
   });
 });
