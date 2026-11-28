@@ -55,6 +55,15 @@ const carDisplays = {
   carPlay: process.env.NEXORA_CARPLAY === "1",
 };
 
+// Release provenance (V4-REL-04): the git commit this build was made from, so an installed APK can be
+// matched to its source. EXPO_PUBLIC_NEXORA_COMMIT wins when set; on EAS Build the worker sets
+// EAS_BUILD_GIT_COMMIT_HASH when the build is uploaded from git (no EAS_NO_VCS, see docs/RELEASE.md).
+// "unknown" means the build cannot be traced to a commit.
+const commit =
+  [process.env.EXPO_PUBLIC_NEXORA_COMMIT, process.env.EAS_BUILD_GIT_COMMIT_HASH]
+    .map((v) => v?.trim().toLowerCase())
+    .find((v) => !!v && /^[0-9a-f]{7,40}$/.test(v)) ?? "unknown";
+
 const config: ExpoConfig = {
   name: env.appName,
   slug: env.appSlug,
@@ -62,7 +71,7 @@ const config: ExpoConfig = {
   // Bump on every release build (docs/RELEASE.md): the live-start acknowledgement is keyed
   // to this value (UX-003), so a new version asks again.
   version: "1.2.0",
-  extra: { ...publicRuntime, carDisplays, eas: { projectId: "97028c96-a8c6-4a91-9b16-ce0f465a5c0b" } },
+  extra: { ...publicRuntime, carDisplays, commit, eas: { projectId: "97028c96-a8c6-4a91-9b16-ce0f465a5c0b" } },
   orientation: "default",
   icon: "./assets/images/icon.png",
   scheme: env.scheme,
