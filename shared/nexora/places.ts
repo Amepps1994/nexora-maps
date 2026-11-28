@@ -101,12 +101,47 @@ export function nearbyCell(c: Coord): Coord {
   return [snap(c[0]), snap(c[1])];
 }
 
-/** The Overpass QL query for one category around a point. */
+/**
+ * V4-POI-04: the farthest a caller can be from their cell's centre (half a cell in each axis,
+ * ≈ 280 m N–S and up to 280 m E–W at the equator, so ≈ 394 m on the diagonal), rounded up.
+ * Upstream queries use `radiusM + NEARBY_CELL_MAX_OFFSET_M` around the cell centre, so the
+ * cached set holds every place within `radiusM` of anyone in the cell; replies then drop
+ * places further than `radiusM` from the caller.
+ */
+export const NEARBY_CELL_MAX_OFFSET_M = 400;
+/** Most elements the full-radius `out` statement returns. */
+export const OVERPASS_OUT_LIMIT = 300;
+/**
+ * V4-POI-04: Overpass returns a capped `out` in no distance order, so in dense areas (Food in
+ * central London) the 300 kept could miss the nearest. The query therefore first outputs an
+ * inner ring around the cell centre with its own, larger cap. Unless that ring alone holds more
+ * than `OVERPASS_INNER_LIMIT` named places, everything within
+ * `NEARBY_INNER_RING_M - NEARBY_CELL_MAX_OFFSET_M` (300 m) of any caller in the cell is kept.
+ */
+export const NEARBY_INNER_RING_M = 700;
+export const OVERPASS_INNER_LIMIT = 500;
+
+/** Radius sent upstream for a category: the category radius plus the cell offset. */
+export function upstreamRadiusM(category: PlaceCategory): number {
+  return PLACE_CATEGORIES[category].radiusM + NEARBY_CELL_MAX_OFFSET_M;
+}
+
+/** The Overpass QL query for one category around a point (a cell centre). */
 export function overpassQuery(category: PlaceCategory, at: Coord): string {
   const def = PLACE_CATEGORIES[category];
-  const around = `(around:${def.radiusM},${at[1]},${at[0]})`;
-  const parts = def.filters.map((f) => `nwr${f}["name"]${around};`).join("");
-  return `[out:json][timeout:12];(${parts});out center tags 300;`;
+  const set = (radius: number) => {
+    const around = `(around:${radius},${at[1]},${at[0]})`;
+    return `(${def.filters.map((f) => `nwr${f}["name"]${around};`).join("")})`;
+  };
+  const radius = upstreamRadiusM(category);
+  const out = (n: number) => `out center tags ${n};`;
+  if (radius <= NEARBY_INNER_RING_M)
+    return `[out:json][timeout:12];${set(radius)};${out(OVERPASS_OUT_LIMIT)}`;
+  // Inner ring first, then the full radius; duplicates are removed by OSM id when mapping.
+  return (
+    `[out:json][timeout:12];${set(NEARBY_INNER_RING_M)};${out(OVERPASS_INNER_LIMIT)}` +
+    `${set(radius)};${out(OVERPASS_OUT_LIMIT)}`
+  );
 }
 
 const element = z.object({
@@ -164,14 +199,47 @@ function kindOf(tags: Record<string, string>): string {
   return "Place";
 }
 
-/** Map Overpass elements to cache entries: named, valid, de-duplicated by name and spot. */
+/** Same-name features closer than this are one place (a station node, its area and its relation). */
+export const SAME_PLACE_M = 75;
+/** Stations and parks are big: their node, outline and relation can sit further apart. */
+const SAME_PLACE_LARGE_M: Partial<Record<PlaceCategory, number>> = {
+  stations: 250,
+  parks: 250,
+};
+
+/**
+ * V4-POI-02: drop repeats. The same OSM feature (by id) is kept once; features with the same
+ * name are merged only when closer than ~75 m (more for stations and parks), so two branches
+ * of a chain in one area both stay. The first one seen wins. Used for Overpass and LocationIQ.
+ */
+export function dedupeEntries(
+  category: PlaceCategory,
+  entries: NearbyEntry[],
+): NearbyEntry[] {
+  const mergeM = SAME_PLACE_LARGE_M[category] ?? SAME_PLACE_M;
+  const ids = new Set<string>();
+  const byName = new Map<string, NearbyEntry[]>();
+  const out: NearbyEntry[] = [];
+  for (const e of entries) {
+    if (ids.has(e.id)) continue;
+    ids.add(e.id);
+    const name = e.name.toLowerCase();
+    const same = byName.get(name) ?? [];
+    if (same.some((o) => haversineM(o.coordinate, e.coordinate) < mergeM)) continue;
+    same.push(e);
+    byName.set(name, same);
+    out.push(e);
+  }
+  return out;
+}
+
+/** Map Overpass elements to cache entries: named, valid and de-duplicated (`dedupeEntries`). */
 export function mapOverpassElements(
   category: PlaceCategory,
   raw: unknown,
 ): NearbyEntry[] {
   const parsed = overpassSchema.safeParse(raw);
   if (!parsed.success) throw new TypeError("Unexpected Overpass reply");
-  const seen = new Set<string>();
   const out: NearbyEntry[] = [];
   for (const item of parsed.data.elements) {
     const e = element.safeParse(item);
@@ -183,10 +251,6 @@ export function mapOverpassElements(
     if (!name || lat === undefined || lon === undefined) continue;
     const coordinate: Coord = [Number(lon.toFixed(6)), Number(lat.toFixed(6))];
     if (!validateCoord(coordinate)) continue;
-    // Stations and big parks come back as several features: keep one per name nearby.
-    const key = `${name.toLowerCase()}|${coordinate[0].toFixed(2)},${coordinate[1].toFixed(2)}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
     const area =
       tags["addr:suburb"] || tags["addr:street"] || tags["addr:city"];
     out.push({
@@ -199,7 +263,7 @@ export function mapOverpassElements(
       source: PLACES_ATTRIBUTION,
     });
   }
-  return out;
+  return dedupeEntries(category, out);
 }
 
 /**
@@ -238,7 +302,6 @@ export function mapLocationIqNearby(
   raw: unknown,
 ): NearbyEntry[] {
   if (!Array.isArray(raw)) throw new TypeError("Unexpected LocationIQ reply");
-  const seen = new Set<string>();
   const out: NearbyEntry[] = [];
   for (const item of raw) {
     const p = locationIqItem.safeParse(item);
@@ -248,9 +311,6 @@ export function mapLocationIqNearby(
     if (!name) continue;
     const coordinate: Coord = [Number(d.lon.toFixed(6)), Number(d.lat.toFixed(6))];
     if (!validateCoord(coordinate)) continue;
-    const key = `${name.toLowerCase()}|${coordinate[0].toFixed(2)},${coordinate[1].toFixed(2)}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
     const addr = d.address ?? {};
     const area = [addr.suburb, addr.neighbourhood, addr.road, addr.city].find(
       (v): v is string => typeof v === "string" && v.trim() !== "",
@@ -259,7 +319,7 @@ export function mapLocationIqNearby(
     const id =
       d.osm_id !== undefined && /^(node|way|relation)$/.test(osmType)
         ? `osm-${osmType}-${d.osm_id}`
-        : `liq-${d.place_id ?? key}`;
+        : `liq-${d.place_id ?? `${name.toLowerCase()}|${coordinate.join(",")}`}`;
     out.push({
       id,
       name: name.slice(0, 120),
@@ -270,7 +330,7 @@ export function mapLocationIqNearby(
       source: PLACES_ATTRIBUTION,
     });
   }
-  return out;
+  return dedupeEntries(category, out);
 }
 
 export function formatDistance(m: number): string {
@@ -278,14 +338,19 @@ export function formatDistance(m: number): string {
   return `${(m / 1000).toFixed(m < 9950 ? 1 : 0)} km`;
 }
 
-/** The closest entries to `from`, as app `Place`s with a "Kind · area · distance" subtitle. */
+/**
+ * The closest entries to `from`, as app `Place`s with a "Kind · area · distance" subtitle.
+ * `maxDistanceM` drops anything further from the caller (the route passes the category radius).
+ */
 export function nearestPlaces(
   entries: NearbyEntry[],
   from: Coord,
   limit = MAX_NEARBY_RESULTS,
+  maxDistanceM = Infinity,
 ): Place[] {
   return entries
     .map((e) => ({ e, d: haversineM(from, e.coordinate) }))
+    .filter(({ d }) => d <= maxDistanceM)
     .sort((a, b) => a.d - b.d)
     .slice(0, limit)
     .map(({ e, d }) => ({

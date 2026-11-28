@@ -33,7 +33,16 @@ import {
   nearbyCell,
   nearestPlaces,
   overpassQuery,
+  dedupeEntries,
+  upstreamRadiusM,
+  NEARBY_CELL_MAX_OFFSET_M,
+  NEARBY_CELL_DEG,
+  NEARBY_INNER_RING_M,
+  OVERPASS_INNER_LIMIT,
+  type NearbyEntry,
 } from "../shared/nexora/places";
+import { haversineM } from "../shared/nexora/domain";
+import { DailyBudget, sharedProviderBudget } from "../server/nexora/geocoder";
 
 // Shape of a real Overpass `out center tags` reply (trimmed).
 const overpassReply = {
@@ -97,10 +106,15 @@ describe("shared places helpers", () => {
   it("builds a bounded Overpass query around the point", () => {
     const q = overpassQuery("parks", [-0.1, 51.5]);
     expect(q).toMatch(/^\[out:json\]\[timeout:\d+\];/);
+    // V4-POI-04: category radius + the farthest a caller can sit from the cell centre.
     expect(q).toContain(
-      'nwr["leisure"~"^(park|garden|nature_reserve)$"]["name"](around:3000,51.5,-0.1);',
+      'nwr["leisure"~"^(park|garden|nature_reserve)$"]["name"](around:3400,51.5,-0.1);',
     );
-    expect(q).toMatch(/out center tags \d+;$/);
+    // An inner ring with its own cap comes first, so a capped outer set cannot drop the nearest.
+    expect(q).toContain(
+      `["name"](around:${NEARBY_INNER_RING_M},51.5,-0.1););out center tags ${OVERPASS_INNER_LIMIT};`,
+    );
+    expect(q).toMatch(/out center tags 300;$/);
   });
 
   it("snaps points to ~500 m cells", () => {
@@ -214,7 +228,7 @@ describe("LocationIQ Nearby fallback helpers", () => {
     expect(url.searchParams.get("tag")).toBe(
       "amenity:restaurant,amenity:cafe,amenity:fast_food,amenity:pub",
     );
-    expect(url.searchParams.get("radius")).toBe("1200");
+    expect(url.searchParams.get("radius")).toBe("1600"); // 1,200 m + cell offset
     expect(url.searchParams.get("limit")).toBe("50");
     expect(url.searchParams.get("lat")).toBe("51.505");
     expect(url.searchParams.get("lon")).toBe("-0.13");
@@ -297,7 +311,7 @@ describe("/api/nexora/places", () => {
     await new Promise<void>((r) => s.once("listening", r));
     servers.push(s);
     const base = `http://127.0.0.1:${(s.address() as AddressInfo).port}`;
-    return (path: string) => realFetch(`${base}${path}`);
+    return (path: string, init?: RequestInit) => realFetch(`${base}${path}`, init);
   }
 
   it("returns live places, closest first, and caches the cell", async () => {
@@ -452,6 +466,303 @@ describe("/api/nexora/places", () => {
     expect(
       upstream.filter((u) => u.url.includes("locationiq.com")),
     ).toHaveLength(1);
+    warn.mockRestore();
+  });
+});
+
+// ---- WS-G (V4 audit): radius, dedup, limits, single-flight, shared quota --------------------
+
+const M_PER_DEG_LAT = 111_320;
+const node = (id: number, lon: number, lat: number, name: string, tags = {}) => ({
+  type: "node",
+  id,
+  lat,
+  lon,
+  tags: { name, amenity: "cafe", ...tags },
+});
+
+describe("radius from the caller (V4-POI-04)", () => {
+  it("covers the whole radius of anyone in the cell", () => {
+    // Worst case is a cell corner on the equator: half a cell in each axis.
+    const corner = haversineM([0, 0], [NEARBY_CELL_DEG / 2, NEARBY_CELL_DEG / 2]);
+    expect(corner).toBeLessThanOrEqual(NEARBY_CELL_MAX_OFFSET_M);
+    expect(upstreamRadiusM("food")).toBe(PLACE_CATEGORIES.food.radiusM + NEARBY_CELL_MAX_OFFSET_M);
+  });
+
+  it("keeps a place on the far side of the caller and drops one beyond the radius", () => {
+    const user: [number, number] = [-0.0976, 51.5024]; // near the NE corner of cell [-0.1, 51.5]
+    const cell = nearbyCell(user);
+    expect(cell).toEqual([-0.1, 51.5]);
+    const far: [number, number] = [user[0], user[1] + 1150 / M_PER_DEG_LAT]; // 1,150 m north
+    const beyond: [number, number] = [user[0], user[1] - 1250 / M_PER_DEG_LAT]; // 1,250 m south
+    // The far-side place is inside what the cell asks upstream for...
+    expect(haversineM(cell, far)).toBeGreaterThan(PLACE_CATEGORIES.food.radiusM);
+    expect(haversineM(cell, far)).toBeLessThan(upstreamRadiusM("food"));
+    const entries = mapOverpassElements("food", {
+      elements: [node(1, ...far, "Far Café"), node(2, ...beyond, "Beyond Café")],
+    });
+    // ...and the reply keeps only places within 1,200 m of the caller.
+    const near = nearestPlaces(entries, user, 25, PLACE_CATEGORIES.food.radiusM);
+    expect(near.map((p) => p.name)).toEqual(["Far Café"]);
+  });
+});
+
+describe("de-duplication (V4-POI-02)", () => {
+  const entry = (id: string, name: string, at: [number, number]): NearbyEntry => ({
+    id,
+    name,
+    coordinate: at,
+    category: "Food",
+    kind: "Café",
+    source: "© OpenStreetMap contributors",
+  });
+
+  it("keeps two branches with the same name 400 m apart", () => {
+    const entries = mapOverpassElements("food", {
+      elements: [
+        node(1, -0.1, 51.5, "Costa Coffee"),
+        node(2, -0.1, 51.5 + 400 / M_PER_DEG_LAT, "Costa Coffee"),
+      ],
+    });
+    expect(entries.map((e) => e.id)).toEqual(["osm-node-1", "osm-node-2"]);
+  });
+
+  it("merges a station node and its area way, and an element repeated by the inner ring", () => {
+    const entries = mapOverpassElements("stations", {
+      elements: [
+        node(10, -0.1233, 51.5309, "King's Cross", { railway: "station" }),
+        {
+          type: "way",
+          id: 20,
+          center: { lat: 51.5318, lon: -0.1240 }, // ~110 m from the node
+          tags: { name: "King's Cross", railway: "station" },
+        },
+        node(10, -0.1233, 51.5309, "King's Cross", { railway: "station" }),
+        node(30, -0.1260, 51.5300, "St Pancras", { railway: "station" }),
+      ],
+    });
+    expect(entries.map((e) => e.id)).toEqual(["osm-node-10", "osm-node-30"]);
+  });
+
+  it("uses the same rule for LocationIQ results", () => {
+    const row = (id: string, lat: number) => ({
+      place_id: id,
+      osm_type: "node",
+      osm_id: id,
+      lat: String(lat),
+      lon: "-0.1",
+      type: "cafe",
+      name: "Pret A Manger",
+    });
+    const entries = mapLocationIqNearby("food", [
+      row("1", 51.5),
+      row("1", 51.5),
+      row("2", 51.5 + 30 / M_PER_DEG_LAT), // 30 m away: same place mapped twice
+      row("3", 51.5 + 400 / M_PER_DEG_LAT),
+    ]);
+    expect(entries.map((e) => e.id)).toEqual(["osm-node-1", "osm-node-3"]);
+    expect(dedupeEntries("food", [entry("a", "X", [0, 0]), entry("a", "Y", [1, 1])])).toHaveLength(1);
+  });
+});
+
+describe("shared daily budget (V4-POI-03)", () => {
+  it("reserves, commits and refunds", () => {
+    const b = new DailyBudget(2, () => Date.UTC(2026, 10, 28, 12));
+    const a = b.reserve()!;
+    const c = b.reserve()!;
+    expect(b.reserve()).toBeNull();
+    c.refund();
+    c.refund(); // settling twice changes nothing
+    a.commit();
+    a.refund(); // already committed
+    expect(b.snapshot()).toMatchObject({ usedToday: 1, remaining: 1 });
+    expect(b.take()).toBe(true);
+    expect(b.take()).toBe(false);
+  });
+
+  it("gives each route a lane of one budget per key", () => {
+    const app = {};
+    const search = sharedProviderBudget(app, "pk.k", "search", 3);
+    const places = sharedProviderBudget(app, "pk.k", "places", 1);
+    expect(sharedProviderBudget(app, "pk.k", "places", 1)).toBe(places);
+    expect(search.parent).toBe(places.parent);
+    expect(search.parent!.limit).toBe(4);
+    expect(places.take()).toBe(true);
+    expect(places.take()).toBe(false); // its own sub-limit
+    expect(search.take()).toBe(true); // search still has its lane
+    expect(search.parent!.snapshot().usedToday).toBe(2);
+    // The provider saying the day is gone stops every lane on that key.
+    places.markExhausted();
+    expect(search.available()).toBe(false);
+    // Another key, or another server, is separate.
+    expect(sharedProviderBudget(app, "pk.other", "search", 3).available()).toBe(true);
+    expect(sharedProviderBudget({}, "pk.k", "search", 3).available()).toBe(true);
+    // "off" on any lane leaves the total unlimited.
+    const open = {};
+    sharedProviderBudget(open, "k", "search", null);
+    expect(sharedProviderBudget(open, "k", "places", 5).parent!.limit).toBeNull();
+  });
+});
+
+describe("/api/nexora/places limits and single-flight", () => {
+  const realFetch = globalThis.fetch;
+  const servers: Server[] = [];
+  let upstream: string[] = [];
+  let reply: (url: string, init?: RequestInit) => Response | Promise<Response>;
+  const ok = (body: unknown = overpassReply) =>
+    new Response(JSON.stringify(body), { status: 200 });
+
+  beforeAll(() => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input: any, init?: any) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.startsWith("http://127.0.0.1")) return realFetch(input, init);
+      upstream.push(url);
+      return reply(url, init);
+    });
+  });
+  afterEach(() => {
+    upstream = [];
+    vi.unstubAllEnvs();
+  });
+  afterAll(async () => {
+    vi.restoreAllMocks();
+    await Promise.all(servers.map((s) => new Promise((r) => s.close(r))));
+  });
+
+  async function listen(places: PlacesOptions = {}) {
+    const s = createApp({
+      routes: { geocoderSpacingMs: 0 },
+      places: { spacingMs: 0, fallbackSpacingMs: 0, env: {}, ...places },
+    }).listen(0);
+    await new Promise<void>((r) => s.once("listening", r));
+    servers.push(s);
+    const base = `http://127.0.0.1:${(s.address() as AddressInfo).port}`;
+    return (path: string, ip = "203.0.113.1", signal?: AbortSignal) =>
+      realFetch(`${base}${path}`, { headers: { "X-Forwarded-For": ip }, signal });
+  }
+  const until = async (cond: () => boolean) => {
+    for (let i = 0; i < 200 && !cond(); i++) await new Promise((r) => setTimeout(r, 10));
+  };
+
+  it("counts cached requests toward the per-client limit (V4-POI-01)", async () => {
+    reply = () => ok();
+    const call = await listen();
+    const path = "/api/nexora/places?category=culture&lat=51.5194&lon=-0.1269";
+    // Normal browsing: highlights plus six chips is well under the limit.
+    for (const c of ["highlights", ...CHIP_CATEGORIES])
+      expect((await call(`/api/nexora/places?category=${c}&lat=51.5&lon=-0.1`)).status).toBe(200);
+    for (let i = 0; i < 30 - 7; i++) expect((await call(path)).status).toBe(200);
+    const limited = await call(path);
+    expect(limited.status).toBe(429);
+    expect(Number(limited.headers.get("Retry-After"))).toBeGreaterThan(0);
+    // Another client is still served (from the cache: no new upstream call).
+    const before = upstream.length;
+    expect((await call(path, "203.0.113.2")).status).toBe(200);
+    expect(upstream.length).toBe(before);
+  });
+
+  it("sends one upstream call for ten parallel requests in a cell", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    reply = async () => {
+      await gate;
+      return ok();
+    };
+    const call = await listen();
+    const pending = Array.from({ length: 10 }, (_, i) =>
+      call(`/api/nexora/places?category=culture&lat=51.519${i}&lon=-0.1269`, `198.51.100.${i}`),
+    );
+    await until(() => upstream.length > 0);
+    await new Promise((r) => setTimeout(r, 100));
+    release();
+    const replies = await Promise.all(pending);
+    expect(replies.map((r) => r.status)).toEqual(Array(10).fill(200));
+    expect(upstream).toHaveLength(1);
+  });
+
+  it("keeps the shared call going when one waiting client leaves", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    reply = async (_url, init) => {
+      await gate;
+      if (init?.signal?.aborted) throw new DOMException("aborted", "AbortError");
+      return ok();
+    };
+    const call = await listen();
+    const gone = new AbortController();
+    const first = call("/api/nexora/places?category=parks&lat=51.5&lon=-0.1", "1.1.1.1", gone.signal)
+      .catch(() => null);
+    await until(() => upstream.length > 0);
+    const second = call("/api/nexora/places?category=parks&lat=51.5001&lon=-0.1", "1.1.1.2");
+    await new Promise((r) => setTimeout(r, 50));
+    gone.abort();
+    await first;
+    await new Promise((r) => setTimeout(r, 50));
+    release();
+    expect((await second).status).toBe(200);
+    expect(upstream).toHaveLength(1);
+  });
+
+  it("returns the nearest place even when it is last of more than 300", async () => {
+    const elements = Array.from({ length: 350 }, (_, i) =>
+      node(1000 + i, -0.1 + (i % 50) * 0.0002, 51.506 + Math.floor(i / 50) * 0.0002, `Café ${i}`),
+    );
+    elements.push(node(9999, -0.1, 51.5001, "Corner Café"));
+    reply = () => ok({ elements });
+    const call = await listen();
+    const body = await (await call("/api/nexora/places?category=food&lat=51.5&lon=-0.1")).json();
+    expect(body.places[0].name).toBe("Corner Café");
+    expect(body.places).toHaveLength(25);
+  });
+
+  it("does not spend fallback quota on a request that left while queued", async () => {
+    const env = {
+      ...LIQ_ENV,
+      NEXORA_OVERPASS_URL: "off",
+      NEXORA_PLACES_FALLBACK_DAILY_BUDGET: "2",
+    };
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    reply = (_url, init) => hang(init);
+    const call = await listen({ env, budgetMs: 5000 });
+    const a = new AbortController();
+    const b = new AbortController();
+    const first = call("/api/nexora/places?category=food&lat=51.5&lon=-0.1", "2.2.2.1", a.signal)
+      .catch(() => null);
+    await until(() => upstream.length > 0);
+    const second = call("/api/nexora/places?category=food&lat=51.6&lon=-0.1", "2.2.2.2", b.signal)
+      .catch(() => null);
+    await new Promise((r) => setTimeout(r, 50));
+    b.abort(); // left while waiting behind the first: never reaches LocationIQ
+    await second;
+    await new Promise((r) => setTimeout(r, 100)); // let the server see it go
+    a.abort(); // reached LocationIQ: counted
+    await first;
+    await new Promise((r) => setTimeout(r, 50));
+    expect(upstream).toHaveLength(1);
+    reply = () => ok(locationIqReply);
+    // One call is left of the two, so this one is served and the next is refused.
+    expect((await call("/api/nexora/places?category=food&lat=51.7&lon=-0.1", "2.2.2.3")).status).toBe(200);
+    expect((await call("/api/nexora/places?category=food&lat=51.8&lon=-0.1", "2.2.2.4")).status).toBe(503);
+    expect(upstream).toHaveLength(2);
+    warn.mockRestore();
+  });
+
+  it("stops address search too when LocationIQ says the key's day is spent", async () => {
+    vi.stubEnv("NEXORA_GEOCODER_PROVIDER", "locationiq");
+    vi.stubEnv("NEXORA_GEOCODER_KEY", LIQ_ENV.NEXORA_GEOCODER_KEY);
+    vi.stubEnv("NEXORA_GEOCODER_URL", "");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    reply = (url) =>
+      url.includes("locationiq.com")
+        ? new Response(JSON.stringify({ error: "Rate Limited Day" }), { status: 429 })
+        : new Response("down", { status: 503 });
+    const call = await listen({ env: LIQ_ENV });
+    expect((await call("/api/nexora/places?category=food&lat=51.5&lon=-0.1")).status).toBe(503);
+    const before = upstream.length;
+    const search = await call("/api/nexora/search?q=tate%20modern");
+    expect(search.status).toBe(503);
+    expect((await search.json()).budgetExhausted).toBe(true);
+    expect(upstream.length).toBe(before); // search never called LocationIQ
     warn.mockRestore();
   });
 });
