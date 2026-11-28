@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import Constants from "expo-constants";
 import { carStatusText } from "@/lib/car/car-status-text";
 import {
   ActivityIndicator,
@@ -1533,6 +1534,14 @@ export function Panels({
           `${n.permission} · foreground fix only`,
           "crosshair",
           n.locate,
+        )}
+        {/* V4-REL-04: which commit this install was built from (app.config.ts extra.commit). */}
+        {row(
+          "App version",
+          `${Constants.expoConfig?.version ?? "unknown"} · build ${String(
+            Constants.expoConfig?.extra?.commit ?? "unknown",
+          ).slice(0, 7)}`,
+          "info",
         )}
         {row(
           "Live trip sharing",

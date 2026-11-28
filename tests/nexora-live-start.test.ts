@@ -184,3 +184,11 @@ describe("UX-002 copy in Panels", () => {
     expect(panels).not.toMatch(/Pause simulated playback/);
   });
 });
+
+describe("release provenance in the app (V4-REL-04 follow-up)", () => {
+  it("shows the build commit from app.config.ts extra.commit", () => {
+    expect(read("components/nexora/Panels.tsx")).toMatch(
+      /Constants\.expoConfig\?\.extra\?\.commit/,
+    );
+  });
+});
