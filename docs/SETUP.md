@@ -4,7 +4,7 @@ Build snapshot: 26 November 2026. This is a private development planning and sim
 
 ## Environment and native/WebView boundary
 
-The supplied package.json declares Expo `~57.0.24`, React Native `0.86.3`, React `19.2.3`, TypeScript `~6.0.3`, Expo Router and pnpm `9.12.0`. This is the installed starter version family recorded in plan.md, not a recommendation to downgrade to an older Expo release. Preserve the starter and lockfile; verify compatibility before adding packages.
+package.json declares Expo SDK 58 (`~58.1.0`), React Native `0.88.1`, React `19.3.0`, TypeScript `~6.0.3`, Expo Router and pnpm `9.12.0` (upgraded from the SDK 57 / RN 0.86 starter on 28 Nov 2026). Release builds keep R8 off (`enableMinifyInReleaseBuilds: false`) until an R8 release APK has been tested. Preserve the starter and lockfile; verify compatibility before adding packages.
 
 React Native owns onboarding, screens, search, route sheets, navigation controls, permission flows and local state. The implemented map boundary is Leaflet inside an iframe on web and `react-native-webview` on iOS/Android. The renderer provides a 2D planning preview, not a native navigation SDK. A WebView bridge should carry a bounded, validated map-event schema, never arbitrary JavaScript or service secrets. Allowlist origins and outbound navigation; test external-link handling and bridge payload limits. These protections are requirements, not verified implementation claims.
 

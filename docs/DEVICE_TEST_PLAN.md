@@ -89,6 +89,18 @@ Android phone (and iOS once there is an iOS build).
 | M-4 | 3D with map tiles blocked, or switch theme while offline | Falls back to 2D with a notice; the route stays visible | V4-MAP-04 | Not run |
 | M-5 | 2D ↔ 3D toggle repeatedly, then end guidance | No blank map, no stuck loading state | V4-MAP-05 | Not run |
 
+## Expo SDK 58 upgrade (React Native 0.88, first APK after the upgrade)
+
+The SDK 57 → 58 upgrade changes native code (React Native 0.86 → 0.88, gesture handler 3, react-native-webview 14, expo-file-system file handles). Cloud checks (typecheck, lint, unit tests, Android JS export, Android prebuild) pass; these need the emulator or a phone.
+
+| # | Case | Expected | Result |
+|---|---|---|---|
+| SDK58-1 | Cold start on the x86_64 emulator | Reaches the full map UI, no red screen or native crash | Not run |
+| SDK58-2 | 2D map: pan, tap to drop a pin, plan a route | Map loads in the WebView, pin and route appear, retry works after a server wake-up | Not run |
+| SDK58-3 | Download the offline London pack, then go offline and open the map | Download completes and verifies; offline map renders tiles | Not run |
+| SDK58-4 | Live guidance with mock GPS, lock the screen | Voice prompts, lock-screen card updates and clears on arrival; no heads-up banner while the app is open | Not run |
+| SDK58-5 | Android Auto desktop head unit (if available) | Car screen opens with manoeuvre icons | Not run |
+
 ## Carried-over checks from the 27 Nov sprint
 
 Run on the next combined APK. Screenshots taken before 1.1.0 show the old "Head left onto …" depart wording and the
