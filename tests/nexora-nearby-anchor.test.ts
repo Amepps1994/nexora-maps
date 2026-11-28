@@ -108,7 +108,10 @@ describe("launch fix (V4-POI-08)", () => {
     expect(loc.getLastKnownPositionAsync).toHaveBeenCalledWith({
       maxAge: 5 * 60 * 1000,
     });
-    expect(loc.getCurrentPositionAsync).toHaveBeenCalledWith({ accuracy: 3 });
+    expect(loc.getCurrentPositionAsync).toHaveBeenCalledWith({
+      accuracy: 3,
+      mayShowUserSettingsDialog: false,
+    });
     expect(loc.requestForegroundPermissionsAsync).not.toHaveBeenCalled();
     expect(fixes).toEqual([
       [MANCHESTER, false],

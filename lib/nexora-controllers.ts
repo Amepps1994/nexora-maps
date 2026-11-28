@@ -393,7 +393,11 @@ export async function launchFix(
   if (last && current()) opts.onFix(last, false);
   const fresh = toFix(
     await withTimeout(
-      loc.getCurrentPositionAsync({ accuracy: opts.balancedAccuracy }),
+      // Never show Google's Location Accuracy dialog on launch: the user did not ask for it.
+      loc.getCurrentPositionAsync({
+        accuracy: opts.balancedAccuracy,
+        mayShowUserSettingsDialog: false,
+      }),
       opts.timeoutMs ?? LAUNCH_FIX_TIMEOUT_MS,
     ),
     now(),
