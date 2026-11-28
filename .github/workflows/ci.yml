@@ -26,11 +26,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: pnpm/action-setup@v4
+      # V5-OPS-01: all three actions run on Node 24. pnpm/action-setup@v6 needs pnpm 11+, and package.json
+      # pins pnpm 9 (packageManager), so it stays on v5 until pnpm is upgraded.
+      - uses: pnpm/action-setup@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -45,6 +47,9 @@ jobs:
         run: pnpm lint
 
       - name: Test
+        # V5-QA-01: the MapLibre runtime suite (tests/map3d-runtime.test.ts) must run here, not skip.
+        env:
+          NEXORA_REQUIRE_BROWSER: "1"
         run: pnpm test
 
       - name: Build server

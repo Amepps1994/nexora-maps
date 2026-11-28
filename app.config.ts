@@ -64,6 +64,22 @@ const commit =
     .map((v) => v?.trim().toLowerCase())
     .find((v) => !!v && /^[0-9a-f]{7,40}$/.test(v)) ?? "unknown";
 
+// V5-REL-02: fail closed. A production APK that cannot be traced to a commit must not be built, so the
+// config refuses to load on the EAS Build worker (EAS_BUILD=true) for the production-apk profile when no
+// commit is known (for example an upload with EAS_NO_VCS=1). EAS_BUILD is only set on the worker, never
+// when eas-cli evaluates this file on the PC, so local runs, `expo start` and the PC side of `eas build`
+// are unaffected. Use EXPO_PUBLIC_NEXORA_COMMIT only for local builds, not to bypass this.
+if (
+  process.env.EAS_BUILD === "true" &&
+  process.env.EAS_BUILD_PROFILE === "production-apk" &&
+  commit === "unknown"
+) {
+  throw new Error(
+    "NEXORA release guard (V5-REL-02): production-apk build has no git commit. " +
+      "Build from a clean git checkout without EAS_NO_VCS (docs/RELEASE.md §3).",
+  );
+}
+
 const config: ExpoConfig = {
   name: env.appName,
   slug: env.appSlug,

@@ -91,8 +91,10 @@ beforeAll(async () => {
 afterAll(async () => {
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
-  await new Promise<void>((resolve) => server.close(() => resolve()));
-  for (const s of servers) {
+  // V5-QA-02: undici's fetch keeps sockets alive, and server.close() waits for every open connection.
+  // On Windows the idle sockets were not reaped before the 10 s hook timeout, so drop them all first.
+  for (const s of [server, ...servers]) {
+    s.closeIdleConnections?.();
     s.closeAllConnections?.();
     await new Promise<void>((resolve) => s.close(() => resolve()));
   }

@@ -6,7 +6,7 @@
  *
  * Browser: NEXORA_CHROMIUM, else Google Chrome (present on GitHub's ubuntu runners), else
  * the Playwright Chromium in /opt/pw-browsers. Without one the suite is skipped locally and
- * fails on CI.
+ * fails when NEXORA_REQUIRE_BROWSER=1 (set in CI) or CI is set.
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -39,7 +39,13 @@ function findBrowser(): string | null {
 }
 
 const executablePath = findBrowser();
-if (!executablePath && process.env.CI) throw new Error("map3d runtime test needs Chromium on CI");
+// V5-QA-01: CI sets NEXORA_REQUIRE_BROWSER=1 (.github/workflows/ci.yml), so a missing browser is a failure
+// there instead of 10 silent skips. Set it on the PC too before a release run to prove the suite ran.
+const browserRequired = process.env.NEXORA_REQUIRE_BROWSER === "1" || Boolean(process.env.CI);
+if (!executablePath && browserRequired)
+  throw new Error(
+    "map3d runtime test needs Chromium (NEXORA_REQUIRE_BROWSER=1 or CI): set NEXORA_CHROMIUM to a Chrome/Chromium binary",
+  );
 
 type Coord = [number, number];
 type Message = { type: string; reason?: string; paused?: boolean };

@@ -36,9 +36,13 @@ Screenshots do not prove live guidance or backend authorisation. Capture no priv
 |---|---|---|---|---|
 | Combined `production-apk`, 28 Nov 2026 | `e2bd944` (PRs #2 to #8) | 1.0.0 | Andrew's x86_64 Android emulator | Smoke test passed: app opens, map loads, search and route planning work |
 | EAS `1a370f81-99c5-4847-ab17-7a4d543f53e8`, 28 Nov 2026 13:16 UTC | **not recorded** (built with `EAS_NO_VCS=1`; probably `05eeaca` or `79d5a6d`, unproven) | 1.2.0 (5) | Not recorded | No device rows run. Results on this build cannot be tied to a commit, so use it only for exploratory checks |
-| Next combined APK | `main` after WS-K, WS-G, WS-J, WS-H, WS-I | 1.3.0 | Not built yet | Run every row below on it |
+| EAS `72e9ab07-3786-40ac-9aa0-c33d12356eaa` (`production-apk`), 28 Nov 2026 | `e1c7a98` (PR #28; WS-K, WS-G, WS-J, WS-H, WS-I) | 1.3.0 (7) | Andrew's x86_64 Android emulator | Built: this was the "next combined APK". Location Accuracy prompt on cold start seen (fixed in 1.3.1). sha256 not recorded; CI verify on the commit: success (run id not recorded). No device rows recorded |
+| EAS `402580a6-ce4b-4d27-8501-417ba34cbc4c` (`production-apk`), 28 Nov 2026 | `58a146b` (PR #29) | 1.3.1 (8) | Not recorded | sha256 not recorded; CI verify on the commit: success (run id not recorded). No device rows recorded |
+| EAS `65fb32ed-3dca-4d50-80b8-aea79adf0090` (`production-apk`), 28 Nov 2026 18:15 UTC | `cf35377` (PR #31, Expo SDK 58) | 1.3.2 (9) | Andrew's x86_64 Android emulator | Tester report, 28 Nov 2026: SDK58-1, SDK58-2, SDK58-3 and N-1 (nearby on launch) **pass**; SDK58-4 **partial** (mock GPS from the route player did not reach the fused location provider, so live guidance and the lock-screen card were not exercised); SDK58-5 (Android Auto) **not run**. sha256 **not recorded**. CI verify run 46174774433 passed, but the build was started 27 s after that run began, before it was green (V5-REL-02). Rollback target for 1.4.0 |
 
-Add a row per build as described in [RELEASE.md](RELEASE.md) §3, including the CI / verify run for the commit.
+Add a row per build as described in [RELEASE.md](RELEASE.md) §3: EAS build id, commit, version (code), the APK
+sha256 and the id of the green CI / verify run on that exact commit, which must have finished before the build started.
+Results on builds 7 to 9 are second-hand tester reports with no screenshots in the repo.
 Older raw test output is kept, dated, in [evidence/](evidence/README.md) and is not a current result.
 
 ## How to set up the emulator runs
@@ -78,7 +82,7 @@ Android phone (and iOS once there is an iOS build).
 
 | # | Case | Expected | Items | Result |
 |---|---|---|---|---|
-| N-1 | Location granted, cold start away from London (emulator location set to, say, Manchester) | Highlights and category chips are around the device's position; no request or result near King's Cross | V4-POI-08, BUG-009 | Not run |
+| N-1 | Location granted, cold start away from London (emulator location set to, say, Manchester) | Highlights and category chips are around the device's position; no request or result near King's Cross | V4-POI-08, BUG-009 | 1.3.2 (9), emulator: nearby on launch pass (tester report, 28 Nov) |
 | N-2 | Browse Food while Overpass is unavailable (a test server with `NEXORA_OVERPASS_URL=off`) | LocationIQ results with their credit shown, or a clear error; never an empty list presented as "nothing nearby" | V4-POI-05 | Not run |
 | N-3 | Browse a category, pick a place before results arrive, then Directions | The route spinner stays until routes arrive; late nearby results do not replace the chosen place | V4-POI-07 | Not run |
 | N-4 | Nearby with location denied | Results are labelled with the area they are for (map centre), never presented as "near you" | V4-POI-08 | Not run |
@@ -95,11 +99,11 @@ The SDK 57 → 58 upgrade changes native code (React Native 0.86 → 0.88, gestu
 
 | # | Case | Expected | Result |
 |---|---|---|---|
-| SDK58-1 | Cold start on the x86_64 emulator | Reaches the full map UI, no red screen or native crash | Not run |
-| SDK58-2 | 2D map: pan, tap to drop a pin, plan a route | Map loads in the WebView, pin and route appear, retry works after a server wake-up | Not run |
-| SDK58-3 | Download the offline London pack, then go offline and open the map | Download completes and verifies; offline map renders tiles | Not run |
-| SDK58-4 | Live guidance with mock GPS, lock the screen | Voice prompts, lock-screen card updates and clears on arrival; no heads-up banner while the app is open | Not run |
-| SDK58-5 | Android Auto desktop head unit (if available) | Car screen opens with manoeuvre icons | Not run |
+| SDK58-1 | Cold start on the x86_64 emulator | Reaches the full map UI, no red screen or native crash | 1.3.2 (9), emulator: pass (tester report, 28 Nov) |
+| SDK58-2 | 2D map: pan, tap to drop a pin, plan a route | Map loads in the WebView, pin and route appear, retry works after a server wake-up | 1.3.2 (9), emulator: pass (tester report, 28 Nov) |
+| SDK58-3 | Download the offline London pack, then go offline and open the map | Download completes and verifies; offline map renders tiles | 1.3.2 (9), emulator: pass (tester report, 28 Nov); interrupted download not tested |
+| SDK58-4 | Live guidance with mock GPS, lock the screen | Voice prompts, lock-screen card updates and clears on arrival; no heads-up banner while the app is open | 1.3.2 (9), emulator: **partial**. The Extended controls route player did not reach the fused location provider, so guidance never received fixes. Retry: open the app first, then play the route, or send `adb emu geo fix <lon> <lat>` in a loop, or use a phone as a passenger |
+| SDK58-5 | Android Auto desktop head unit (if available) | Car screen opens with manoeuvre icons | 1.3.2 (9): not run |
 
 ## Carried-over checks from the 27 Nov sprint
 
