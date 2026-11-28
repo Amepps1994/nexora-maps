@@ -240,3 +240,70 @@ describe("V4-REL-04 every build records the commit it was made from", () => {
     expect(release).toMatch(/sha256/i);
   });
 });
+
+describe("V5-REL-02 production APKs fail closed without a commit", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  });
+
+  async function loadWith(env: Record<string, string>) {
+    for (const k of [
+      "EXPO_PUBLIC_NEXORA_COMMIT",
+      "EAS_BUILD_GIT_COMMIT_HASH",
+      "EAS_BUILD",
+      "EAS_BUILD_PROFILE",
+    ])
+      vi.stubEnv(k, "");
+    for (const [k, v] of Object.entries(env)) vi.stubEnv(k, v);
+    vi.resetModules();
+    const { default: cfg } = await import("../app.config");
+    return (cfg.extra as Record<string, unknown>).commit;
+  }
+
+  it("refuses a production-apk build on the EAS worker when the commit is unknown", async () => {
+    await expect(loadWith({ EAS_BUILD: "true", EAS_BUILD_PROFILE: "production-apk" })).rejects.toThrow(
+      /V5-REL-02.*no git commit/,
+    );
+    await expect(
+      loadWith({ EAS_BUILD: "true", EAS_BUILD_PROFILE: "production-apk", EAS_BUILD_GIT_COMMIT_HASH: "main" }),
+    ).rejects.toThrow(/V5-REL-02/);
+  });
+
+  it("builds production-apk when EAS reports the commit", async () => {
+    const sha = "cf35377a1b2c3d4e5f60718293a4b5c6d7e8f901";
+    expect(
+      await loadWith({ EAS_BUILD: "true", EAS_BUILD_PROFILE: "production-apk", EAS_BUILD_GIT_COMMIT_HASH: sha }),
+    ).toBe(sha);
+  });
+
+  it("does not block local evaluation, eas-cli on the PC, or the preview profile", async () => {
+    // eas-cli evaluates app.config.ts on the PC before upload; EAS_BUILD is unset there.
+    expect(await loadWith({ EAS_BUILD_PROFILE: "production-apk" })).toBe("unknown");
+    expect(await loadWith({ EAS_BUILD: "true", EAS_BUILD_PROFILE: "preview" })).toBe("unknown");
+    expect(await loadWith({})).toBe("unknown");
+  });
+
+  it("documents waiting for green CI on the exact commit and recording sha256 and the CI run id", () => {
+    const release = read("docs/RELEASE.md");
+    expect(release).toMatch(/gh run list --commit/);
+    expect(release).toMatch(/CI run id/i);
+    expect(release).toMatch(/sha256/i);
+  });
+});
+
+describe("V5-QA-01 / V5-OPS-01 CI gates", () => {
+  const ci = read(".github/workflows/ci.yml");
+
+  it("makes the MapLibre browser suite fail on CI instead of skipping", () => {
+    expect(ci).toMatch(/NEXORA_REQUIRE_BROWSER:\s*"1"/);
+    expect(read("tests/map3d-runtime.test.ts")).toMatch(/NEXORA_REQUIRE_BROWSER === "1"/);
+  });
+
+  it("uses actions that run on Node 24, not the deprecated Node 20 majors", () => {
+    expect(ci).toMatch(/actions\/checkout@v7/);
+    expect(ci).toMatch(/actions\/setup-node@v7/);
+    expect(ci).toMatch(/pnpm\/action-setup@v5/);
+    expect(ci).not.toMatch(/@v4\b/);
+  });
+});
