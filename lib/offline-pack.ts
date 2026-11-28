@@ -73,6 +73,11 @@ export function readInstalled(id: string): PackManifest | null {
   } catch {
     /* fall through and report what is there */
   }
+  try {
+    recoverShell(id);
+  } catch {
+    /* readManifestIn reports a missing shell */
+  }
   return readManifestIn(regionDir(id));
 }
 
@@ -84,17 +89,33 @@ export function freeBytes() {
   }
 }
 
+/** A refreshed shell is written here and only becomes `shell` once it validates. */
+const SHELL_NEXT = "shell.next";
+/** The previous shell is parked here for the moment of the swap. */
+const SHELL_PREV = "shell.prev";
+const shellSibling = (id: string, name: string) =>
+  new Directory(Paths.document, "offline", id, name);
+
 /**
- * Refreshes the offline map shell (map page + Leaflet/PMTiles/protomaps scripts) so the
- * offline page tracks the current online map document. Small: about 450 KB.
+ * Puts the previous shell back if the app stopped (or a rename threw) between parking
+ * the old shell and moving the new one in, and drops leftovers of an unfinished
+ * refresh (V5-OFF-01). Safe to call at any time; it only renames and deletes.
  */
-export async function downloadShell(id: string, signal?: AbortSignal) {
-  await downloadShellInto(shellDir(id), signal);
+function recoverShell(id: string) {
+  if (!regionDir(id).exists) return;
+  const live = shellDir(id);
+  const prev = shellSibling(id, SHELL_PREV);
+  if (prev.exists) {
+    if (!live.exists) prev.rename("shell");
+    else prev.delete();
+  }
+  deleteDir(shellSibling(id, SHELL_NEXT));
 }
 
-async function downloadShellInto(dir: Directory, signal?: AbortSignal) {
+type ShellTexts = readonly (readonly [string, string])[];
+
+async function fetchShell(signal?: AbortSignal): Promise<ShellTexts> {
   const base = getApiBaseUrl();
-  if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
   const pairs: [string, string][] = [
     ["map.html", `${base}/api/nexora/map`],
     ...OFFLINE_SHELL_ASSETS.map(
@@ -110,12 +131,74 @@ async function downloadShellInto(dir: Directory, signal?: AbortSignal) {
   );
   if (!texts.find(([n]) => n === "map.html")?.[1].includes("nexoraTileLayer"))
     throw new Error("Server map page is too old for offline mode. Update the API.");
+  for (const [name, text] of texts)
+    if (!text) throw new Error(`Map shell file ${name} was empty. Try again.`);
+  return texts;
+}
+
+function writeShell(dir: Directory, texts: ShellTexts) {
+  if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
   for (const [name, text] of texts) {
     const f = new File(dir, name);
     if (f.exists) f.delete();
     f.create();
     f.writeSync(text);
   }
+}
+
+/** Every shell file is on disk and non-empty, and the map page has the offline hook. */
+function validateShell(dir: Directory) {
+  for (const name of ["map.html", ...OFFLINE_SHELL_ASSETS]) {
+    const f = new File(dir, name);
+    if (!f.exists || !f.size) throw new Error(`Map shell file ${name} was not saved.`);
+  }
+  if (!new File(dir, "map.html").textSync().includes("nexoraTileLayer"))
+    throw new Error("Saved map page is missing the offline hook.");
+}
+
+/**
+ * Refreshes the offline map shell (map page + Leaflet/PMTiles/protomaps scripts) so the
+ * offline page tracks the current online map document. Small: about 450 KB.
+ *
+ * V5-OFF-01: the new shell is written to `shell.next` and validated; only then does
+ * `shell` → `shell.prev`, `shell.next` → `shell`, and `shell.prev` is dropped. Any
+ * failure leaves the installed shell as it was (or restores it from `shell.prev`).
+ * Older app builds only ever read `shell/`, so the layout stays compatible.
+ */
+export async function downloadShell(id: string, signal?: AbortSignal) {
+  const texts = await fetchShell(signal);
+  if (signal?.aborted) throw new Error("Download cancelled.");
+  // Everything from here is synchronous, so a delete or pack swap cannot interleave.
+  if (!regionDir(id).exists) throw new Error("Offline region is not installed.");
+  recoverShell(id);
+  const next = shellSibling(id, SHELL_NEXT);
+  try {
+    writeShell(next, texts);
+    validateShell(next);
+    swapShell(id);
+  } catch (e) {
+    try {
+      recoverShell(id);
+    } catch {
+      /* best effort; readInstalled and loadOfflineMapHtml recover again */
+    }
+    throw e;
+  }
+}
+
+function swapShell(id: string) {
+  const live = shellDir(id);
+  deleteDir(shellSibling(id, SHELL_PREV));
+  if (live.exists) live.rename(SHELL_PREV);
+  shellSibling(id, SHELL_NEXT).rename("shell");
+  deleteDir(shellSibling(id, SHELL_PREV));
+}
+
+/** Used while assembling a new pack: the whole staging folder is swapped in later. */
+async function downloadShellInto(dir: Directory, signal?: AbortSignal) {
+  const texts = await fetchShell(signal);
+  writeShell(dir, texts);
+  validateShell(dir);
 }
 
 const HASH_CHUNK = 1 << 20;
@@ -260,6 +343,11 @@ export async function loadSearchIndex(id: string): Promise<OfflineSearchIndex> {
 }
 
 export async function loadOfflineMapHtml(region: OfflineRegionDef) {
+  try {
+    recoverShell(region.id);
+  } catch {
+    /* read whatever shell is there */
+  }
   const dir = shellDir(region.id);
   const read = (name: string) => new File(dir, name).text();
   const [doc, ...assets] = await Promise.all([

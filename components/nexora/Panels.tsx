@@ -641,7 +641,10 @@ export function Panels({
             </Text>
           </Pressable>
         )}
-        {(n.browsing || (!n.searchResults && n.results.length > 0)) &&
+        {/* Each list shows the credit of the reply it came from: the category list its
+            own, matches among the highlights theirs (V5-POI-01). */}
+        {n.placesAttribution &&
+          (n.browsing || (!n.searchResults && n.results.length > 0)) &&
           note(
             `Places ${n.placesAttribution}. Points mark the place, not always its entrance.`,
           )}

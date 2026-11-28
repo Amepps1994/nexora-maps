@@ -50,6 +50,12 @@ import {
 } from "@/shared/nexora/places";
 import { normaliseMapView, type MapView } from "@/shared/nexora/map-view";
 import {
+  placeSet,
+  searchSet,
+  sheetPlacesCredit,
+  type PlaceSet,
+} from "@/lib/places-credit";
+import {
   addStop,
   checkItinerary,
   moveStop,
@@ -135,7 +141,12 @@ export function useNexora() {
   const [searchFor, setSearchFor] = useState<
     "destination" | "origin" | "home" | "work" | "stop"
   >("destination");
-  const [searchResults, setSearchResults] = useState<Place[] | null>(null);
+  /** Search sheet list with its places credit, set together (V5-POI-01). */
+  const [searchList, setSearchList] = useState<PlaceSet<Place> | null>(null);
+  const searchResults = searchList?.places ?? null;
+  /** Address search results and cleared lists carry no places credit. */
+  const setSearchResults = (places: Place[] | null) =>
+    setSearchList(searchSet(places));
   const [origin, setOrigin] = useState<Place>(DEMO_PLACES[0]);
   const [destination, setDestination] = useState<Place | null>(null);
   const [stops, setStops] = useState<Place[]>([]);
@@ -224,14 +235,15 @@ export function useNexora() {
   const tripRecorded = useRef(false);
   // Live nearby places (OpenStreetMap via the server's Overpass route).
   const [browsing, setBrowsing] = useState<PlaceCategory | null>(null);
-  const [highlights, setHighlights] = useState<Place[] | null>(null);
+  /** Home highlights with their own credit, set together (V5-POI-01). */
+  const [highlightList, setHighlights] = useState<PlaceSet<Place> | null>(
+    null,
+  );
+  const highlights = highlightList?.places ?? null;
   /** Home highlights: what they are, where, and how fresh (V4-POI-06). */
   const [nearby, setNearby] = useState<NearbyStatus>(IDLE_NEARBY);
   /** The category list in the search sheet. */
   const [browseStatus, setBrowseStatus] = useState<NearbyStatus>(IDLE_NEARBY);
-  /** Credit line from the last places reply (OpenStreetMap or the fallback). */
-  const [placesAttribution, setPlacesAttribution] =
-    useState(PLACES_ATTRIBUTION);
   /** Nearby has its own spinner so a late reply cannot clear a route's (V4-POI-07). */
   const [nearbyBusy, setNearbyBusy] = useState(false);
   const highlightsCellRef = useRef<string | null>(null);
@@ -492,8 +504,8 @@ export function useNexora() {
       (signal) => fetchNearby(category, anchor.coord, signal),
       {
         onResult: (reply) => {
-          setSearchResults(reply.places);
-          setPlacesAttribution(reply.attribution);
+          // Places and their credit in one update: a highlights reply cannot relabel them.
+          setSearchList(placeSet(reply));
           setBrowseStatus({
             state: reply.places.length ? "ready" : "empty",
             at: Date.now(),
@@ -541,8 +553,7 @@ export function useNexora() {
       .then((reply) => {
         if (controller.signal.aborted) return;
         highlightsCellRef.current = highlightCell;
-        setHighlights(reply.places.slice(0, 8));
-        setPlacesAttribution(reply.attribution);
+        setHighlights(placeSet(reply, 8));
         setNearby({
           state: reply.places.length ? "ready" : "empty",
           at: Date.now(),
@@ -1328,7 +1339,16 @@ export function useNexora() {
     highlights,
     nearby,
     browseStatus,
-    placesAttribution,
+    /** Credit of the list the search sheet shows now; null when it shows none. */
+    placesAttribution: sheetPlacesCredit({
+      browsing: browsing !== null,
+      search: searchList,
+      highlights: highlightList,
+    }),
+    /** Credit of the category list; null until its reply arrives (V5-POI-01). */
+    browseAttribution: browsing !== null ? (searchList?.attribution ?? null) : null,
+    /** Credit of the home highlights; null while there are none (V5-POI-01). */
+    highlightsAttribution: highlightList?.attribution ?? null,
     nearbyAnchor: anchor,
     farStart,
     routeFromHere,
