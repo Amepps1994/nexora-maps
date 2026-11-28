@@ -8,6 +8,16 @@
  * - "nominatim": an operator-controlled / licensed Nominatim-compatible endpoint.
  *   Optional key sent as a Bearer token.
  * Public nominatim.openstreetmap.org is always refused (OSMF policy; see docs/SETUP.md).
+ *
+ * Quota (V5-POI-02): `DailyBudget` counts upstream calls per UTC day in memory only. The
+ * count is per process and starts from zero after every restart (deploy, crash, or Render's
+ * free instance waking from its idle sleep); it is not shared between instances. This is an
+ * accepted limit, not a bug to fix with a database: run one instance, and keep the configured
+ * budget low enough that a reset within the day still stays under the provider's allowance.
+ * render.yaml sets 2,000 search + 500 places-fallback calls (2,500 per process, half of
+ * LocationIQ's free 5,000/day); the code defaults below (4,000 + 800) apply when nothing is
+ * set. LocationIQ's own daily limit is the backstop: its "Rate Limited Day" reply marks every
+ * lane on that key exhausted until 00:00 UTC (`markExhausted`).
  */
 export type GeocoderProvider = "locationiq" | "nominatim";
 
