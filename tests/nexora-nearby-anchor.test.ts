@@ -16,7 +16,10 @@ import {
 import { DEMO_PLACES } from "../shared/nexora/fixtures";
 import type { Coord } from "../shared/nexora/domain";
 
-const read = (file: string) => readFileSync(join(__dirname, "..", file), "utf8");
+// Normalise line endings (V5-QA-02): a Windows checkout with core.autocrlf=true has CRLF sources, and
+// the source-shape checks below slice on "\n".
+const read = (file: string) =>
+  readFileSync(join(__dirname, "..", file), "utf8").replace(/\r\n/g, "\n");
 const KINGS_CROSS = DEMO_PLACES[0].coordinate;
 const MANCHESTER: Coord = [-2.2426, 53.4808];
 const NOW = Date.UTC(2026, 10, 28, 10, 42);
