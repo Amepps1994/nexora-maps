@@ -51,7 +51,8 @@ import { requestGuidanceNotifications } from "@/lib/car/lock-screen-guidance";
 import { DEV_TOOLS } from "@/lib/dev-tools";
 import { useOfflineRegions } from "@/hooks/use-offline-regions";
 import { OFFLINE_REGIONS, formatBytes } from "@/shared/nexora/offline";
-import { PLACES_ATTRIBUTION, PLACE_CATEGORIES } from "@/shared/nexora/places";
+import { PLACE_CATEGORIES } from "@/shared/nexora/places";
+import { nearbyStatusLine } from "@/lib/nexora-controllers";
 
 /** Feather icon for a place row, from its live category label. */
 function placeIcon(
@@ -485,7 +486,7 @@ export function Panels({
                     ? "Add a stop"
                     : "Find your next stop",
           n.browsing
-            ? "Live places around you from OpenStreetMap, closest first."
+            ? "Live places nearby, closest first."
             : n.capabilities?.search?.configured
               ? "Search any UK address, postcode or place, or enter latitude, longitude."
               : "Browse nearby places or enter latitude, longitude.",
@@ -556,6 +557,24 @@ export function Panels({
                           : ""}
           </Text>
         </View>
+        {/* What the nearby list is, where and how fresh it is (V4-POI-06). */}
+        {(() => {
+          const status = n.browsing
+            ? n.browseStatus
+            : !n.query && !n.searchResults
+              ? n.nearby
+              : null;
+          const line =
+            status && status.state !== "idle" ? nearbyStatusLine(status) : "";
+          return line ? (
+            <Text
+              accessibilityLiveRegion="polite"
+              style={[s.subtitle, { color: muted }]}
+            >
+              {line}
+            </Text>
+          ) : null;
+        })()}
         {error}
         {n.busy && <ActivityIndicator color={palette.teal} />}
         <View>
@@ -574,12 +593,16 @@ export function Panels({
           <View style={s.empty}>
             <Icon name="search" size={32} color={muted} />
             <Text style={[s.rowTitle, { color: ink }]}>
-              {n.searchResults || n.browsing
-                ? "No places found"
-                : "No nearby matches"}
+              {n.browsing && n.browseStatus.state === "no-location"
+                ? "Where are you?"
+                : n.searchResults || n.browsing
+                  ? "No places found"
+                  : "No nearby matches"}
             </Text>
             <Text style={[s.subtitle, { color: muted }]}>
-              {n.browsing
+              {n.browsing && n.browseStatus.state === "no-location"
+                ? "NEXORA doesn't know where you are yet. Tap the location button on the map, or search for a place first."
+                : n.browsing
                 ? "Nothing of this kind is mapped close by. Try another category or search by name."
                 : n.searchResults
                   ? "The search provider found nothing for that text. Check spelling, add a town or postcode, or drop a map pin."
@@ -619,7 +642,7 @@ export function Panels({
         )}
         {(n.browsing || (!n.searchResults && n.results.length > 0)) &&
           note(
-            `Places ${PLACES_ATTRIBUTION}. Points mark the place, not always its entrance.`,
+            `Places ${n.placesAttribution}. Points mark the place, not always its entrance.`,
           )}
       </>
     );
@@ -1237,7 +1260,32 @@ export function Panels({
                 dark={dark}
               />
             )}
-            {startChoices.live && (
+            {startChoices.live && n.farStart && (
+              <>
+                {note(
+                  `You're ${formatDistance(n.farStart.distanceM)} from the start of this route. Plan it from where you are?`,
+                  true,
+                )}
+                <Button
+                  title="Route from your location"
+                  icon="crosshair"
+                  dark={dark}
+                  disabled={n.busy}
+                  onPress={n.routeFromHere}
+                />
+                <Button
+                  title="Start anyway"
+                  icon="navigation"
+                  secondary
+                  dark={dark}
+                  disabled={n.busy}
+                  onPress={() => {
+                    n.startAnyway();
+                  }}
+                />
+              </>
+            )}
+            {startChoices.live && !n.farStart && (
               <Button
                 title="Start"
                 icon="navigation"
@@ -1245,6 +1293,11 @@ export function Panels({
                 onPress={() => (live ? live.requestLive() : n.start("live"))}
               />
             )}
+            {/* V4-REL-01: live GPS is the default before device validation (QA-004). */}
+            {startChoices.live &&
+              note(
+                "Not yet validated for road use: use as a passenger, or check it only when stopped.",
+              )}
             {startChoices.simulation && (
               <Button
                 title="Simulate (developer)"
@@ -1470,7 +1523,7 @@ export function Panels({
           </Text>
         </View>
         {toggle(
-          "Keep simulated trip history",
+          "Keep trip history",
           "Off by default. No exact route or GPS trace saved.",
           n.prefs.history,
           (v) => n.setPrefs((p) => ({ ...p, history: v })),
@@ -1569,7 +1622,7 @@ export function Panels({
         <Badge text="Demo only · device-local" warning dark={dark} />
         {n.moving ? (
           note(
-            "Pause simulated playback before entering a report. Real driving reporting is not enabled.",
+            "Pause or end guidance before entering a report. Reporting while driving is not enabled.",
             true,
           )
         ) : (
@@ -1577,7 +1630,9 @@ export function Panels({
             <Text style={[s.subtitle, { color: muted }]}>
               Location:{" "}
               {n.position
-                ? "simulated position"
+                ? n.guidanceSource === "live"
+                  ? "your position"
+                  : "simulated position"
                 : n.destination?.name || "manual origin"}{" "}
               · observed now. Road segment and direction are not verified.
             </Text>
