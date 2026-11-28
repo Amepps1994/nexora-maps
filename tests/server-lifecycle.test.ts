@@ -8,7 +8,14 @@ import { join } from "node:path";
  * OPS-002 (server half): the real entry point runs in a child process, so a failed start
  * is logged and exits non-zero, and SIGTERM closes the server cleanly (Render sends it on
  * every deploy and restart).
+ *
+ * OPS-008: Windows has no POSIX signals. `child.kill("SIGTERM")` there ends the process at once
+ * (exit code null, no handler runs), so the clean-shutdown assertions only run off Windows; the
+ * start and health parts of that test still run everywhere. The port blocker listens on the same
+ * unspecified address as the server (`listen(port)`, dual-stack "::"), because on Windows a socket
+ * on 0.0.0.0 does not stop another one binding "::" on the same port.
  */
+const isWindows = process.platform === "win32";
 const entry = join(__dirname, "../server/_core/index.ts");
 const children: ChildProcess[] = [];
 let blocker: Server | null = null;
@@ -44,7 +51,8 @@ function start(port: number) {
 
 async function busyPort(): Promise<number> {
   blocker = createServer();
-  blocker.listen(0, "0.0.0.0");
+  // Same bind address as server/_core/index.ts (no host), so the server's listen really collides.
+  blocker.listen(0);
   await new Promise((r) => blocker!.once("listening", r));
   return (blocker.address() as AddressInfo).port;
 }
@@ -66,7 +74,9 @@ describe("server lifecycle (OPS-002)", () => {
     const health = await fetch(`http://127.0.0.1:${port}/api/health`);
     expect(health.status).toBeLessThan(500);
     server.child.kill("SIGTERM");
-    expect(await server.exited).toBe(0);
+    const code = await server.exited;
+    if (isWindows) return; // no signal handler can run on Windows; see the note at the top
+    expect(code).toBe(0);
     expect(server.output().stdout).toContain("SIGTERM received");
   }, 30_000);
 });

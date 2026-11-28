@@ -2,7 +2,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import config from "../app.config";
 
 const root = join(__dirname, "..");
@@ -187,5 +187,56 @@ describe("UX-003 release identifier for the live-start acknowledgement", () => {
 
   it("documents the per-release version bump", () => {
     expect(read("docs/RELEASE.md")).toMatch(/version.*app\.config\.ts|app\.config\.ts.*version/i);
+  });
+});
+
+describe("V4-REL-04 every build records the commit it was made from", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  });
+
+  async function commitWith(env: Record<string, string>) {
+    vi.stubEnv("EXPO_PUBLIC_NEXORA_COMMIT", "");
+    vi.stubEnv("EAS_BUILD_GIT_COMMIT_HASH", "");
+    for (const [k, v] of Object.entries(env)) vi.stubEnv(k, v);
+    vi.resetModules();
+    const { default: cfg } = await import("../app.config");
+    return (cfg.extra as Record<string, unknown>).commit;
+  }
+
+  it("uses EXPO_PUBLIC_NEXORA_COMMIT when it is set", async () => {
+    expect(await commitWith({ EXPO_PUBLIC_NEXORA_COMMIT: "05EEACA66EB5" })).toBe("05eeaca66eb5");
+  });
+
+  it("falls back to the commit EAS Build reports for a git upload", async () => {
+    const sha = "05eeaca66eb5d5d67af53688361bb96f327ace0e";
+    expect(await commitWith({ EAS_BUILD_GIT_COMMIT_HASH: sha })).toBe(sha);
+  });
+
+  it("prefers the explicit value over the EAS one", async () => {
+    expect(
+      await commitWith({ EXPO_PUBLIC_NEXORA_COMMIT: "abc1234", EAS_BUILD_GIT_COMMIT_HASH: "def5678" }),
+    ).toBe("abc1234");
+  });
+
+  it('says "unknown" rather than inventing a commit, and ignores values that are not a hash', async () => {
+    expect(await commitWith({})).toBe("unknown");
+    expect(await commitWith({ EXPO_PUBLIC_NEXORA_COMMIT: "main" })).toBe("unknown");
+    expect(await commitWith({ EXPO_PUBLIC_NEXORA_COMMIT: "abc" })).toBe("unknown");
+  });
+
+  it("makes EAS refuse a build from uncommitted changes, so the recorded commit is the real source", () => {
+    expect(eas.cli.requireCommit).toBe(true);
+  });
+
+  it("documents a build command that uploads from git, not with EAS_NO_VCS", () => {
+    const release = read("docs/RELEASE.md");
+    expect(release).toMatch(/eas-cli build -p android --profile production-apk/);
+    const commands = release.split("\n").filter((l) => /eas-cli build/.test(l));
+    expect(commands.length).toBeGreaterThan(0);
+    for (const line of commands) expect(line).not.toMatch(/EAS_NO_VCS\s*=\s*['"]?1/);
+    expect(release).toMatch(/extra\.commit/);
+    expect(release).toMatch(/sha256/i);
   });
 });

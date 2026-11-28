@@ -43,22 +43,50 @@ auto-increments by itself.
 
 Builds use the owner's EAS quota, so **each build needs Andrew's typed approval** in the project thread.
 
-Cut a build from the working copy on Andrew's PC, in PowerShell (`npx.ps1` is blocked, so use `npx.cmd`):
+### Every build records its commit (V4-REL-04)
+
+Each APK carries the git commit it was built from in `extra.commit` (`app.config.ts`), readable in the app through
+`Constants.expoConfig.extra.commit`. The value comes from, in order:
+
+1. `EXPO_PUBLIC_NEXORA_COMMIT`, if set where the bundle is built (a local `expo export` or `expo run`);
+2. `EAS_BUILD_GIT_COMMIT_HASH`, which EAS Build sets on its worker when the project is uploaded from git;
+3. otherwise the literal `unknown`. An APK that says `unknown` cannot be traced to a commit and must not be used for
+   device test results.
+
+Builds are therefore uploaded **from git**, not with `EAS_NO_VCS=1` (which is why build 5, 1.2.0, has
+`gitCommitHash: null` and no known source). `eas.json` sets `cli.requireCommit: true`, so EAS refuses to build while
+there are uncommitted changes: what is built is exactly the commit that is recorded. Showing the commit in
+Settings is a one-line follow-up in `components/nexora/Panels.tsx`.
+
+### Cut a build
+
+From the working copy on Andrew's PC, in PowerShell (`npx.ps1` is blocked, so use `npx.cmd`):
 
 ```powershell
 cd C:\Users\andre\Documents\NEXORA-Maps
-git status            # commit or stash local edits first
+Remove-Item Env:EAS_NO_VCS -ErrorAction SilentlyContinue   # an old session may still have it set
 git switch main
 git pull
-$env:EAS_NO_VCS='1'; npx.cmd eas-cli build -p android --profile production-apk --non-interactive --no-wait
+git status            # must say "nothing to commit, working tree clean"
+git rev-parse HEAD    # note this SHA
+npx.cmd eas-cli build -p android --profile production-apk --non-interactive --no-wait
 ```
 
-Use `--profile preview` for a branch test build.
+Use `--profile preview` for a branch test build (switch to the branch instead of `main`, and push it first so the
+commit exists on GitHub).
 
-After the build finishes, record it in [DEVICE_TEST_PLAN.md](DEVICE_TEST_PLAN.md) next to the test results:
+If `git status` lists files you want to keep but not ship, stash them (`git stash -u`) and `git stash pop` after the
+build has been uploaded. Untracked evidence folders (for example `docs/screenshots/apk-*`) also count as changes.
+
+### Record the build
+
+After the build finishes, add a row to "Builds under test" in [DEVICE_TEST_PLAN.md](DEVICE_TEST_PLAN.md) with:
 - EAS build id and profile,
-- git commit SHA it was built from (`git rev-parse HEAD`),
-- version code shown in the EAS build page,
+- commit: the SHA from `git rev-parse HEAD`; it must match the build's Git commit on expo.dev
+  (or `gitCommitHash` from `eas build:view <id> --json`),
+- version and version code shown on the EAS build page,
+- APK sha256, from the downloaded file: `Get-FileHash -Algorithm SHA256 <file>.apk` (PowerShell) or
+  `sha256sum <file>.apk`,
 - date, and the emulator or phone it was installed on.
 
 **Roll back the APK** by reinstalling the previous build: open the earlier build id on expo.dev
