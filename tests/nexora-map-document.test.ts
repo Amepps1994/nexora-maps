@@ -293,3 +293,21 @@ describe("map credits (UX-001)", () => {
     expect(html).toContain("offline pack");
   });
 });
+
+describe("OpenStreetMap tile fallback (GEO-003 residual)", () => {
+  it("credits OpenStreetMap contributors with a link to the copyright page", () => {
+    const h = load(buildMapDocument([APP]));
+    const [, list] = h.credits().children;
+    expect(list.children[0].innerHTML).toContain("https://www.openstreetmap.org/copyright");
+    expect(list.children[0].innerHTML).toContain("OpenStreetMap</a> contributors");
+  });
+  it("sends the server origin as Referer to the tile server despite the no-referrer default", () => {
+    expect(mapDocument).toMatch(
+      /tile\.openstreetmap\.org\/\{z\}\/\{x\}\/\{y\}\.png',\{[^}]*referrerPolicy:'strict-origin'/,
+    );
+  });
+  it("loads tiles on demand only, with no subdomains or prefetch", () => {
+    expect(mapDocument).not.toMatch(/\{s\}\.tile\.openstreetmap/);
+    expect(mapDocument).toMatch(/keepBuffer:0/);
+  });
+});

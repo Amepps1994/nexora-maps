@@ -14,6 +14,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
+import Constants from "expo-constants";
 import JourneyMap from "./JourneyMap";
 import { MapViewToggle } from "./MapViewToggle";
 import {
@@ -44,6 +45,7 @@ import { StepList } from "./StepList";
 import { liveAckRequired, saveLiveAck } from "./live-ack";
 import { requestGuidanceNotifications } from "@/lib/car/lock-screen-guidance";
 import { DEV_TOOLS } from "@/lib/dev-tools";
+import { appIdentity } from "@/shared/nexora/app-identity";
 import {
   a11yColors,
   backAction,
@@ -1514,7 +1516,8 @@ function SecondaryPage({ n }: { n: AppModel }) {
           )}
           {setting(
             "About NEXORA",
-            "Original London planning preview · v0.1",
+            // V5-UX-02: the installed release and build, not a hard-coded version.
+            appIdentity(Constants.expoConfig).about,
             "info",
             () => n.setPanel("onboard"),
           )}

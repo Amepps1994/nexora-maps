@@ -25,6 +25,7 @@ import {
   stepItems,
   type BackState,
 } from "../components/nexora/screen-logic";
+import { APP_HOMEPAGE, appIdentity } from "../shared/nexora/app-identity";
 
 // ui.tsx and the lock-screen card are React Native modules; stub the native
 // pieces so their behaviour can be checked in Node.
@@ -559,5 +560,42 @@ describe("server cold-start banner", () => {
     expect(serverBanner("waking", true)).toMatchObject({ warning: false });
     expect(serverBanner("waking", true)?.text).toContain("up to a minute");
     expect(serverBanner("unreachable", true)).toMatchObject({ warning: true });
+  });
+});
+
+describe("About and user agent show the real release (V5-UX-02)", () => {
+  const read = (p: string) => readFileSync(join(__dirname, "..", p), "utf8");
+  it("builds the About line and user agent from app.config version and commit", () => {
+    const id = appIdentity({
+      version: "1.3.2",
+      extra: { commit: "CF35377a1b2c3d4e5f60718293a4b5c6d7e8f901" },
+    });
+    expect(id).toEqual({
+      version: "1.3.2",
+      commit: "cf35377",
+      about: "Version 1.3.2 · build cf35377",
+      userAgent: `NEXORA-Maps/1.3.2 (+${APP_HOMEPAGE}; build cf35377)`,
+    });
+  });
+  it("says unknown rather than inventing a version or commit", () => {
+    for (const config of [null, undefined, {}, { version: " ", extra: { commit: "unknown" } }]) {
+      const id = appIdentity(config);
+      expect(id.about).toBe("Version unknown · build unknown");
+      expect(id.userAgent).toMatch(/^NEXORA-Maps\/unknown \(\+https:\/\//);
+    }
+    expect(appIdentity({ version: "1.4.0", extra: { commit: 42 } }).commit).toBe("unknown");
+    expect(appIdentity({ version: "1.4.0", extra: { commit: "abc" } }).commit).toBe("unknown");
+  });
+  it("never imitates a browser in the user agent", () => {
+    expect(appIdentity({ version: "1.4.0" }).userAgent).not.toMatch(/Mozilla|Chrome|Safari/);
+  });
+  it("no screen or map request says v0.1 any more", () => {
+    const app = read("components/nexora/NexoraApp.tsx");
+    const map = read("components/nexora/JourneyMap.tsx");
+    expect(app).not.toMatch(/v0\.1/);
+    expect(map).not.toMatch(/NEXORA-Maps\/0\.1/);
+    expect(app).toMatch(/appIdentity\(Constants\.expoConfig\)\.about/);
+    expect(map).toMatch(/appIdentity\(Constants\.expoConfig\)\.userAgent/);
+    expect(map).toMatch(/userAgent=\{MAP_USER_AGENT\}/);
   });
 });

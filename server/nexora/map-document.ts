@@ -20,6 +20,30 @@ function inlineJson(value: unknown): string {
  * - app builds from before GEO-003.
  * It is shown in a WebView (native) or an iframe (web).
  *
+ * GEO-003 residual, accepted risk (WS-O, 28 Nov 2026). The online Leaflet path keeps using
+ * tile.openstreetmap.org because it only runs when MapLibre cannot (no WebGL, OpenFreeMap
+ * unreachable), so its traffic is a small share of a non-commercial app's map views. What the
+ * OSM tile usage policy (operations.osmfoundation.org/policies/tiles) asks, and how this page
+ * meets it:
+ * - Identify the app: the WebView sends `NEXORA-Maps/<version> (+<repo URL>; build <commit>)`
+ *   (shared/nexora/app-identity.ts), not a browser or library default.
+ * - Send a Referer: the server's `Referrer-Policy: no-referrer` would strip it, so tile images
+ *   use `strict-origin` and carry only this server's origin, never a path or query.
+ * - Credit OpenStreetMap visibly: the compact "© OpenStreetMap" line, expanding to a link to
+ *   openstreetmap.org/copyright.
+ * - No bulk download or prefetch: tiles load on demand only (`keepBuffer:0`), with no
+ *   cache-busting headers, so the WebView's HTTP cache works as the server intends.
+ * - maxZoom 19, the server's highest zoom.
+ * If OSMF blocks or rate-limits the app, the page shows its "Map tiles are unavailable" card and
+ * the offline pack still works. The exit is a free vector fallback that needs no WebGL:
+ * protomaps-leaflet drawing OpenFreeMap's vector tiles on a canvas. Spike notes: it reads MVT
+ * tiles from any z/x/y URL, but its built-in themes expect the Protomaps basemap layer names,
+ * while OpenFreeMap serves the OpenMapTiles schema, and it cannot read MapLibre style JSON; so
+ * light and dark paint rules for OpenMapTiles layers have to be written by hand. The CSP would
+ * add https://tiles.openfreemap.org to connect-src. The offline pack already ships
+ * protomaps-leaflet (window.nexoraTileLayer), so no new library is needed. Not adopted yet:
+ * canvas rendering speed on low-end phones without WebGL is untested.
+ *
  * SEC-006: the React Native bridge drives it through injectJavaScript, so on native no
  * window message is accepted at all. In an iframe only messages from the embedding window
  * whose origin is in `parentOrigins` are accepted, and replies are posted to those origins
@@ -39,7 +63,7 @@ html,body,#map{height:100%;width:100%;margin:0;background:#e9eeeb;font-family:Ar
  var parents=${inlineJson(parentOrigins)},embedded=!window.ReactNativeWebView&&window.parent&&window.parent!==window;
  var map=L.map('map',{zoomControl:false,attributionControl:false}).setView([51.515,-.116],13);
  // Offline packs define window.nexoraTileLayer (PMTiles vector tiles read on-device); keep this hook.
- var tiles=(window.nexoraTileLayer?window.nexoraTileLayer(L):L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a>',keepBuffer:0})).addTo(map);
+ var tiles=(window.nexoraTileLayer?window.nexoraTileLayer(L):L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a> contributors',keepBuffer:0,referrerPolicy:'strict-origin'})).addTo(map);
  tiles.on('tileerror',function(){document.getElementById('error').style.display='block';send({type:'network',online:navigator.onLine});});
  tiles.on('tileload',function(){document.getElementById('error').style.display='none';send({type:'network',online:navigator.onLine});});
  L.control.scale({position:'topright',imperial:true,metric:false}).addTo(map);
