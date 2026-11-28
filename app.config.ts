@@ -142,17 +142,22 @@ const config: ExpoConfig = {
       },
     ],
     ["./plugins/with-car-displays.js", carDisplays],
-    ...(carDisplays.carPlay
-      ? ([["expo-font", { ios: { fonts: ["./assets/fonts/nexora_car_icons.ttf"] } }]] as [
+    carDisplays.carPlay
+      ? (["expo-font", { ios: { fonts: ["./assets/fonts/nexora_car_icons.ttf"] } }] as [
           string,
           unknown,
-        ][])
-      : []),
+        ])
+      : "expo-font",
+    "expo-status-bar",
+    "expo-web-browser",
     [
       "expo-build-properties",
       {
         android: {
           minSdkVersion: 24,
+          // SDK 58 turns R8 on by default for release builds. Keep it off until a release
+          // APK has been tested with R8 (reflection in the car/nitro modules may need keep rules).
+          enableMinifyInReleaseBuilds: false,
         },
       },
     ],

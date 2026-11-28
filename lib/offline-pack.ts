@@ -114,7 +114,7 @@ async function downloadShellInto(dir: Directory, signal?: AbortSignal) {
     const f = new File(dir, name);
     if (f.exists) f.delete();
     f.create();
-    f.write(text);
+    f.writeSync(text);
   }
 }
 
@@ -137,7 +137,7 @@ export async function sha256OfFile(
     let read = 0;
     while (read < size) {
       if (signal?.aborted) throw new Error("Download cancelled.");
-      const chunk = h.readBytes(Math.min(HASH_CHUNK, size - read));
+      const chunk = h.readBytesSync(Math.min(HASH_CHUNK, size - read));
       if (chunk.length === 0) break;
       hash.update(chunk);
       read += chunk.length;
@@ -154,7 +154,7 @@ function checkFormat(name: OfflinePackFile, file: File) {
   if (name === "tiles.pmtiles") {
     const h = file.open();
     try {
-      if (!isPmtilesV3(h.readBytes(8)))
+      if (!isPmtilesV3(h.readBytesSync(8)))
         throw new Error("Tile pack is not a PMTiles v3 file.");
     } finally {
       h.close();
@@ -221,7 +221,7 @@ export async function downloadPack(
     if (signal?.aborted) throw new Error("Download cancelled.");
     const m = new File(staging, "manifest.json");
     m.create();
-    m.write(JSON.stringify(manifest));
+    m.writeSync(JSON.stringify(manifest));
     if (!readManifestIn(staging))
       throw new Error("Offline pack could not be saved. Try again.");
     swapIn(region.id);
@@ -295,7 +295,7 @@ export function openTileReader(id: string) {
       if (!handle) throw new Error("Tile reader closed.");
       if (offset < 0 || offset >= size) return "";
       handle.offset = offset;
-      return toBase64(handle.readBytes(Math.min(length, size - offset)));
+      return toBase64(handle.readBytesSync(Math.min(length, size - offset)));
     },
     close() {
       handle?.close();

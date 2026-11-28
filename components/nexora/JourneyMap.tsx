@@ -7,7 +7,7 @@ import {
   Text,
   View,
 } from "react-native";
-import { WebView } from "react-native-webview";
+import { WebView, type WebViewProps } from "react-native-webview";
 import { getApiBaseUrl } from "@/constants/oauth";
 import {
   api,
@@ -23,6 +23,13 @@ import {
   type MapView,
   type VectorUnavailable,
 } from "@/shared/nexora/map-view";
+
+// react-native-webview 14.0.1 (Expo SDK 58) declares `class WebView<P = undefined>` with
+// props `WebViewProps & P`, which collapses to `never`. Re-type it with plain props.
+type WebViewHandle = WebView<object>;
+const MapWebView = WebView as unknown as React.ComponentType<
+  WebViewProps & { ref?: React.Ref<WebViewHandle> }
+>;
 
 export type MapData = {
   controlTop: number;
@@ -78,7 +85,7 @@ export default function JourneyMap({
   onViewNotice?: (message: string) => void;
 }) {
   const web = useRef<HTMLIFrameElement>(null);
-  const native = useRef<WebView>(null);
+  const native = useRef<WebViewHandle>(null);
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
   /** Still loading after 8 s: the free server is probably waking up (BUG-001). */
@@ -260,7 +267,7 @@ export default function JourneyMap({
         onError: () => setFailed(true),
       })
     ) : (
-      <WebView
+      <MapWebView
         key={mode}
         ref={native}
         source={

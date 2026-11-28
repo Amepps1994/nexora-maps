@@ -84,7 +84,7 @@ vi.mock("expo-file-system", async () => {
     create() {
       fs.writeFileSync(this.uri, "");
     }
-    write(t: string) {
+    writeSync(t: string) {
       fs.writeFileSync(this.uri, t);
     }
     delete() {
@@ -100,7 +100,7 @@ vi.mock("expo-file-system", async () => {
         set offset(v: number) {
           pos = v;
         },
-        readBytes(n: number) {
+        readBytesSync(n: number) {
           const b = Buffer.alloc(n);
           const got = fs.readSync(fd, b, 0, n, pos);
           pos += got;

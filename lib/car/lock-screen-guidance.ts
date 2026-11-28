@@ -135,7 +135,7 @@ export function startLockScreenGuidance(): void {
   if (started || Platform.OS === "web") return;
   started = true;
   let latest: CarGuidanceSnapshot | null = null;
-  let appState: AppStateStatus = AppState.currentState;
+  let appState: AppStateStatus | string | null | undefined = AppState.currentState;
 
   const update = () => {
     const wanted = !!latest && (latest.active || latest.phase === "arrived");
