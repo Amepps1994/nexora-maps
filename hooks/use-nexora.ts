@@ -11,9 +11,20 @@ import {
   SEARCH_TIMEOUT_MS,
 } from "@/lib/nexora-api";
 import {
+  anchorCell,
   createLatestOnly,
   createRerouteController,
+  freshFix,
   idleCarGuidance,
+  launchFix,
+  MalformedPlacesReply,
+  nearbyAnchor as pickNearbyAnchor,
+  nearbyPath,
+  parsePlacesReply,
+  startCheck,
+  type DeviceFix,
+  type LaunchLocationApi,
+  type NearbyStatus,
 } from "@/lib/nexora-controllers";
 import { buildCarGuidance } from "@/shared/nexora/car-guidance";
 import { DEV_TOOLS } from "@/lib/dev-tools";
@@ -32,7 +43,11 @@ import {
   useSpokenGuidance,
 } from "@/hooks/use-live-guidance";
 import { DEMO_PLACES, syntheticItinerary } from "@/shared/nexora/fixtures";
-import { PLACE_CATEGORIES, type PlaceCategory } from "@/shared/nexora/places";
+import {
+  PLACES_ATTRIBUTION,
+  PLACE_CATEGORIES,
+  type PlaceCategory,
+} from "@/shared/nexora/places";
 import { normaliseMapView, type MapView } from "@/shared/nexora/map-view";
 import {
   addStop,
@@ -83,6 +98,20 @@ type Trip = {
   simulated: boolean;
 };
 const STORE = "nexora-local-guest-v1";
+/** expo-location, as the pure launch/start helpers in lib/nexora-controllers.ts see it. */
+const locationApi = Location as unknown as LaunchLocationApi;
+const IDLE_NEARBY: NearbyStatus = { state: "idle", at: null, area: "" };
+/** The route origin for a device position. */
+function deviceOrigin(fix: DeviceFix, how: string): Place {
+  return {
+    id: "device-position",
+    name: "Current device location",
+    subtitle: `Accuracy ±${Math.round(fix.accuracyM || 0)} m · ${how}`,
+    coordinate: fix.coord,
+    category: "location",
+    source: "Device GPS",
+  };
+}
 const defaultPrefs: Preferences = {
   dark: false,
   metric: false,
@@ -144,6 +173,20 @@ export function useNexora() {
   const [deviceHealth, setDeviceHealth] = useState<HealthMap>({});
   const [providerRefreshing, setProviderRefreshing] = useState(false);
   const [center, setCenter] = useState<Coord | undefined>();
+  /** Name of the place the map was last centred on, for the nearby area label. */
+  const [centerLabel, setCenterLabel] = useState<string | null>(null);
+  /**
+   * The last device position seen (Locate, launch, or live guidance). Memory only;
+   * it outlives end() and reset() so nearby does not jump to a demo point (V4-POI-08).
+   */
+  const [lastFix, setLastFix] = useState<DeviceFix | null>(null);
+  /** Set when Start found the user far from the route start (V4-NAV-01). */
+  const [farStart, setFarStart] = useState<{
+    distanceM: number;
+    fix: DeviceFix;
+  } | null>(null);
+  /** Bumped by Locate so a late launch fix cannot overwrite it. */
+  const launchGeneration = useRef(0);
   const [mapCommand, setMapCommand] = useState("");
   const [capabilities, setCapabilities] = useState<any>(null);
   // "waking" while the free Render server boots (about 50 s after 15 min idle).
@@ -182,6 +225,16 @@ export function useNexora() {
   // Live nearby places (OpenStreetMap via the server's Overpass route).
   const [browsing, setBrowsing] = useState<PlaceCategory | null>(null);
   const [highlights, setHighlights] = useState<Place[] | null>(null);
+  /** Home highlights: what they are, where, and how fresh (V4-POI-06). */
+  const [nearby, setNearby] = useState<NearbyStatus>(IDLE_NEARBY);
+  /** The category list in the search sheet. */
+  const [browseStatus, setBrowseStatus] = useState<NearbyStatus>(IDLE_NEARBY);
+  /** Credit line from the last places reply (OpenStreetMap or the fallback). */
+  const [placesAttribution, setPlacesAttribution] =
+    useState(PLACES_ATTRIBUTION);
+  /** Nearby has its own spinner so a late reply cannot clear a route's (V4-POI-07). */
+  const [nearbyBusy, setNearbyBusy] = useState(false);
+  const highlightsCellRef = useRef<string | null>(null);
   const nearbyRef = useRef<ReturnType<typeof createLatestOnly> | null>(null);
   nearbyRef.current ??= createLatestOnly();
   const nearbyReq = nearbyRef.current;
@@ -213,7 +266,7 @@ export function useNexora() {
     // URL is empty on native) into rejections, so neither can crash the app on launch.
     api.warmUp().catch(() => {});
     loadCapabilities();
-    readLocationPermission();
+    locateOnLaunch();
     return () => cancelSearch();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -282,6 +335,16 @@ export function useNexora() {
     },
   });
   const stopLive = live.stop;
+  // Keep the newest live position as the last fix, so nearby and the next origin
+  // follow the user to where the trip ended.
+  const livePosition = isLive ? live.position : undefined;
+  useEffect(() => {
+    if (livePosition && validateCoord(livePosition))
+      setLastFix({ coord: livePosition, at: Date.now(), accuracyM: live.accuracyM });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [livePosition?.[0], livePosition?.[1]]);
+  const lastFixRef = useRef(lastFix);
+  lastFixRef.current = lastFix;
   useSpokenGuidance({
     route,
     progress: !active
@@ -318,6 +381,7 @@ export function useNexora() {
     setState("arrived");
     setEvent("");
     setGps(undefined);
+    setCenter((c) => lastFixRef.current?.coord ?? c);
     if (prefs.history && !tripRecorded.current && route && destination) {
       tripRecorded.current = true;
       setTrips((t) =>
@@ -385,63 +449,126 @@ export function useNexora() {
     setQuery("");
     setSearchResults(null);
     setBrowsing(null);
-    nearbyReq.cancel();
+    cancelNearby();
     setError("");
     setPanel("search");
   }
-  /** Where "nearby" means: the device fix, else the map centre, else the trip origin. */
-  const nearbyAnchor: Coord = gps ?? center ?? origin.coordinate;
+  /** Drop any in-flight nearby request and its spinner (V4-POI-07). */
+  function cancelNearby() {
+    nearbyReq.cancel();
+    setNearbyBusy(false);
+  }
+  /**
+   * Where "nearby" means: the device fix, else a recent earlier fix, else the map
+   * centre. Never the demo origin (V4-POI-08): with none of them nothing is fetched.
+   */
+  const anchor = pickNearbyAnchor({ gps, lastFix, center, centerLabel });
   const fetchNearby = (
     category: PlaceCategory,
     at: Coord,
     signal: AbortSignal,
   ) =>
     api
-      .json<{ places: Place[] }>(
-        `/api/nexora/places?category=${category}&lat=${at[1].toFixed(5)}&lon=${at[0].toFixed(5)}`,
-        { signal, awakeTimeoutMs: SEARCH_TIMEOUT_MS + 4000 },
-      )
-      .then((d) => (Array.isArray(d?.places) ? d.places : []));
+      .json<unknown>(nearbyPath(category, at), {
+        signal,
+        awakeTimeoutMs: SEARCH_TIMEOUT_MS + 4000,
+      })
+      // A malformed reply is an error, not "no places" (V4-POI-05).
+      .then((body) => parsePlacesReply(body, PLACES_ATTRIBUTION));
   /** Open the search sheet on live places of one category around the user. */
   async function browse(category: PlaceCategory) {
     if (active) return;
     openSearch("destination");
     setBrowsing(category);
-    setBusy(true);
+    if (!anchor) {
+      setSearchResults([]);
+      setBrowseStatus({ state: "no-location", at: null, area: "" });
+      return;
+    }
+    const area = anchor.label;
+    setBrowseStatus({ state: "loading", at: null, area });
+    setNearbyBusy(true);
     await nearbyReq.run(
-      (signal) => fetchNearby(category, nearbyAnchor, signal),
+      (signal) => fetchNearby(category, anchor.coord, signal),
       {
-        onResult: (places) => setSearchResults(places),
-        onError: (e) =>
+        onResult: (reply) => {
+          setSearchResults(reply.places);
+          setPlacesAttribution(reply.attribution);
+          setBrowseStatus({
+            state: reply.places.length ? "ready" : "empty",
+            at: Date.now(),
+            area,
+          });
+        },
+        onError: (e) => {
+          setBrowseStatus({ state: "error", at: null, area });
           setError(
-            friendlyApiError(
-              e,
-              api.getState(),
-              `${PLACE_CATEGORIES[category].label} nearby are unavailable. Try again.`,
-            ),
-          ),
-        onSettled: () => setBusy(false),
+            e instanceof MalformedPlacesReply
+              ? e.message
+              : friendlyApiError(
+                  e,
+                  api.getState(),
+                  `${PLACE_CATEGORIES[category].label} nearby are unavailable. Try again.`,
+                ),
+          );
+        },
+        // Only the nearby spinner: a route calculation owns `busy` (V4-POI-07).
+        onSettled: () => setNearbyBusy(false),
       },
     );
   }
   // Home-screen highlights: refreshed when the anchor moves to another ~1 km cell.
-  const highlightCell = `${nearbyAnchor[0].toFixed(2)},${nearbyAnchor[1].toFixed(2)}`;
+  // A list from another cell is cleared rather than shown as current (V4-POI-06).
+  const highlightCell = anchorCell(anchor);
   useEffect(() => {
     if (!online || active) return;
+    if (!anchor) {
+      highlightsCellRef.current = null;
+      setHighlights(null);
+      setNearby({ state: "no-location", at: null, area: "" });
+      return;
+    }
+    const area = anchor.label;
+    const sameCell = highlightsCellRef.current === highlightCell;
+    if (!sameCell) setHighlights(null);
+    setNearby((prev) => ({
+      state: "loading",
+      at: sameCell ? prev.at : null,
+      area,
+    }));
     const controller = new AbortController();
-    fetchNearby("highlights", nearbyAnchor, controller.signal)
-      .then((places) => setHighlights(places.slice(0, 8)))
+    fetchNearby("highlights", anchor.coord, controller.signal)
+      .then((reply) => {
+        if (controller.signal.aborted) return;
+        highlightsCellRef.current = highlightCell;
+        setHighlights(reply.places.slice(0, 8));
+        setPlacesAttribution(reply.attribution);
+        setNearby({
+          state: reply.places.length ? "ready" : "empty",
+          at: Date.now(),
+          area,
+        });
+      })
       .catch(() => {
-        /* the home list stays hidden; chips and search still work */
+        if (controller.signal.aborted) return;
+        // The chips and search still work; the sheet says the list is old.
+        setNearby((prev) => ({ state: "error", at: sameCell ? prev.at : null, area }));
       });
     return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [highlightCell, online, active]);
+  // Closing or leaving the search sheet drops a pending nearby reply (V4-POI-07).
+  useEffect(() => {
+    if (panel !== "search") cancelNearby();
+    if (panel !== "routes") setFarStart(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [panel]);
   function choosePlace(place: Place, field = searchFor) {
     if (active) return;
     requestGeneration.current += 1;
     locationGeneration.current += 1;
     cancelSearch();
+    cancelNearby();
     setBusy(false);
     if (field === "origin") {
       setOrigin(place);
@@ -472,6 +599,7 @@ export function useNexora() {
       setPanel("place");
     }
     setCenter(place.coordinate);
+    setCenterLabel(place.name);
     setError("");
   }
   function pin(c: Coord) {
@@ -520,7 +648,11 @@ export function useNexora() {
       },
     );
   }
-  async function calculate(useFixture = false, selectedMode = mode) {
+  async function calculate(
+    useFixture = false,
+    selectedMode = mode,
+    from: Place = origin,
+  ) {
     if (!destination || active || !online) {
       if (!online)
         setError(
@@ -529,7 +661,10 @@ export function useNexora() {
       if (!useFixture) return;
     }
     if (!destination) return;
-    const itinerary = checkItinerary(origin, stops, destination);
+    cancelSearch();
+    cancelNearby();
+    setFarStart(null);
+    const itinerary = checkItinerary(from, stops, destination);
     if (!itinerary.ok) {
       setPanel("routes");
       setRoutes([]);
@@ -545,7 +680,7 @@ export function useNexora() {
     try {
       if (useFixture) {
         const next = syntheticItinerary(
-          origin,
+          from,
           stops,
           destination,
           selectedMode,
@@ -556,7 +691,7 @@ export function useNexora() {
         // Up to 60 s while the server is waking, 18 s once it is awake (BUG-001).
         const data = await api.json<{ routes?: Route[] }>("/api/nexora/routes", {
           body: {
-            origin: origin.coordinate,
+            origin: from.coordinate,
             destination: destination.coordinate,
             mode: selectedMode,
             ...(stops.length
@@ -584,10 +719,14 @@ export function useNexora() {
    * Start guidance. "live" (the default) follows device GPS; "simulation"
    * replays the route and is a developer tool only (DEV_TOOLS).
    */
-  async function start(source: "simulation" | "live" = "live") {
+  async function start(
+    source: "simulation" | "live" = "live",
+    opts: { anyway?: boolean } = {},
+  ) {
     locationGeneration.current += 1;
     if (!route || busy || state !== "preview") return;
     if (source === "simulation" && !DEV_TOOLS) return;
+    setFarStart(null);
     if (source === "live") {
       const result = await live.start();
       if (result !== "ok") {
@@ -597,6 +736,20 @@ export function useNexora() {
         return;
       }
       setPermission("granted");
+      // V4-NAV-01: a route that starts far from the user (the demo origin, or an
+      // origin picked elsewhere) would go straight off-route. Offer to re-plan first.
+      if (!opts.anyway) {
+        const fix = await freshFix(locationApi, lastFixRef.current, {
+          balancedAccuracy: Location.Accuracy.Balanced,
+        });
+        const check = startCheck(fix, route.geometry[0]);
+        if (fix && !check.near) {
+          live.stop();
+          setLastFix(fix);
+          setFarStart({ distanceM: check.distanceM, fix });
+          return;
+        }
+      }
     } else live.stop();
     setGuidanceSource(source);
     reroute.reset();
@@ -608,17 +761,39 @@ export function useNexora() {
     setState("navigating");
     setPanel(null);
   }
+  /** "Route from your location": re-plan from the fix Start found (V4-NAV-01). */
+  function routeFromHere() {
+    const far = farStart;
+    if (!far || active) return;
+    setFarStart(null);
+    const from = deviceOrigin(far.fix, "at start");
+    setOrigin(from);
+    setCenter(far.fix.coord);
+    calculate(false, mode, from);
+  }
+  /** Start live guidance on the planned route although it starts elsewhere. */
+  function startAnyway() {
+    setFarStart(null);
+    return start("live", { anyway: true });
+  }
+  /** After a trip the origin is where the user last was, never the demo point. */
+  function originAfterTrip() {
+    if (origin.id !== "device-position") return;
+    const fix = lastFixRef.current;
+    setOrigin(fix ? deviceOrigin(fix, "last known position") : DEMO_PLACES[0]);
+  }
   function end() {
     locationGeneration.current += 1;
     live.stop();
     setGpsAccuracy(null);
-    if (origin.id === "device-position") setOrigin(DEMO_PLACES[0]);
+    originAfterTrip();
     setState("ended");
     setProgress(0);
     setPaused(false);
     setEvent("");
     setPanel(null);
     setGps(undefined);
+    setCenter((c) => lastFixRef.current?.coord ?? c);
     setToast(
       guidanceSource === "live"
         ? "Navigation ended. Location is no longer in use."
@@ -631,8 +806,10 @@ export function useNexora() {
     locationGeneration.current += 1;
     setGps(undefined);
     setGpsAccuracy(null);
-    if (origin.id === "device-position") setOrigin(DEMO_PLACES[0]);
+    originAfterTrip();
     setBusy(false);
+    cancelNearby();
+    setFarStart(null);
     setState("idle");
     setRoutes([]);
     setDestination(null);
@@ -640,8 +817,48 @@ export function useNexora() {
     setPanel(null);
     setEvent("");
     setProgress(0);
-    setCenter([-0.116, 51.515]);
+    // Back to where the user last was, not a fixed London point (V4-POI-08).
+    const fix = lastFixRef.current;
+    if (fix) {
+      setCenter(fix.coord);
+      setCenterLabel(null);
+    }
   }
+  /**
+   * Launch: with location already allowed, get a recent last-known position and
+   * then a fresh fix, without prompting (V4-POI-08). The fix becomes the origin
+   * only while the origin is still the demo default.
+   */
+  function locateOnLaunch() {
+    const token = launchGeneration.current;
+    const current = () => token === launchGeneration.current;
+    launchFix(locationApi, {
+      balancedAccuracy: Location.Accuracy.Balanced,
+      isCurrent: current,
+      onPermission: (p) => setPermission(p),
+      onFix: (fix, fresh) => {
+        setLastFix(fix);
+        setGps(fix.coord);
+        setGpsAccuracy(fix.accuracyM ?? null);
+        setLocationFixAt(new Date(fix.at).toISOString());
+        setCenter((c) => (c && centerLabelRef.current ? c : fix.coord));
+        const now = latestRef.current;
+        if (
+          now.origin.id === DEMO_PLACES[0].id ||
+          now.origin.id === "device-position"
+        ) {
+          if (now.state === "idle" || now.state === "ended" || now.state === "arrived")
+            setOrigin(
+              deviceOrigin(fix, fresh ? "foreground fix" : "last known position"),
+            );
+        }
+      },
+    }).catch(() => {});
+  }
+  const centerLabelRef = useRef(centerLabel);
+  centerLabelRef.current = centerLabel;
+  const latestRef = useRef({ origin, state });
+  latestRef.current = { origin, state };
   /** Reflect the OS permission that already exists, without prompting. */
   function readLocationPermission() {
     Location.getForegroundPermissionsAsync()
@@ -676,6 +893,7 @@ export function useNexora() {
       }
     }
     const token = ++locationGeneration.current;
+    launchGeneration.current += 1;
     setPermission("requesting");
     try {
       const p = await Location.requestForegroundPermissionsAsync();
@@ -734,6 +952,12 @@ export function useNexora() {
       }
       setPermission("granted");
       setGps(c);
+      setLastFix({
+        coord: c,
+        at: location.timestamp || Date.now(),
+        accuracyM: location.coords.accuracy,
+      });
+      setCenterLabel(null);
       setGpsAccuracy(location.coords.accuracy);
       setLocationFixAt(new Date(location.timestamp || Date.now()).toISOString());
       setCenter(c);
@@ -747,7 +971,7 @@ export function useNexora() {
         subtitle: `Accuracy ±${Math.round(location.coords.accuracy || 0)} m · ${fix ? "foreground fix" : "last known position"}`,
         coordinate: c,
         category: "location",
-        source: "Device GPS · not used for road guidance",
+        source: "Device GPS",
       });
       setToast(
         fix
@@ -945,6 +1169,10 @@ export function useNexora() {
     setGpsAccuracy(null);
     setLocationFixAt(null);
     setGps(undefined);
+    setLastFix(null);
+    lastFixRef.current = null;
+    setCenterLabel(null);
+    setCenter(undefined);
     reset();
     // Clearing app data does not revoke the OS permission, so re-read it.
     readLocationPermission();
@@ -1053,7 +1281,9 @@ export function useNexora() {
     selectedId,
     setSelectedId,
     swapEndpoints,
-    busy,
+    // Either a route/search or a nearby request is loading.
+    busy: busy || nearbyBusy,
+    nearbyBusy,
     error,
     setError,
     toast,
@@ -1096,6 +1326,13 @@ export function useNexora() {
     browsing,
     setBrowsing,
     highlights,
+    nearby,
+    browseStatus,
+    placesAttribution,
+    nearbyAnchor: anchor,
+    farStart,
+    routeFromHere,
+    startAnyway,
     choosePlace,
     pin,
     liveSearch,
