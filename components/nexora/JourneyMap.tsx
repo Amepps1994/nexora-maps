@@ -7,6 +7,7 @@ import {
   Text,
   View,
 } from "react-native";
+import Constants from "expo-constants";
 import { WebView, type WebViewProps } from "react-native-webview";
 import { getApiBaseUrl } from "@/constants/oauth";
 import {
@@ -23,6 +24,10 @@ import {
   type MapView,
   type VectorUnavailable,
 } from "@/shared/nexora/map-view";
+import { appIdentity } from "@/shared/nexora/app-identity";
+
+/** V5-UX-02 / GEO-003: names this release and a contact page on every map and tile request. */
+const MAP_USER_AGENT = appIdentity(Constants.expoConfig).userAgent;
 
 // react-native-webview 14.0.1 (Expo SDK 58) declares `class WebView<P = undefined>` with
 // props `WebViewProps & P`, which collapses to `never`. Re-type it with plain props.
@@ -230,6 +235,11 @@ export default function JourneyMap({
       native.current?.injectJavaScript(reply);
     }
   }
+  // The window listener calls the newest handle() without re-subscribing on every render.
+  const handleRef = useRef(handle);
+  useEffect(() => {
+    handleRef.current = handle;
+  });
   useEffect(() => {
     if (Platform.OS !== "web") return;
     const receive = (event: MessageEvent) => {
@@ -239,7 +249,7 @@ export default function JourneyMap({
         !event.data?.nexora
       )
         return;
-      handle(event.data);
+      handleRef.current(event.data);
     };
     window.addEventListener("message", receive);
     return () => window.removeEventListener("message", receive);
@@ -259,6 +269,10 @@ export default function JourneyMap({
   const frame =
     Platform.OS === "web" ? (
       React.createElement("iframe", {
+        // V5-MAP-01: a new frame per map page, as the native WebView gets. Reusing one
+        // iframe keeps its contentWindow across src changes, so a late "ready" or "no3d"
+        // from the old page would pass the source check below and act on the new page.
+        key: mode,
         ref: web,
         src: url,
         title:
@@ -275,7 +289,7 @@ export default function JourneyMap({
             ? { html: pack.html, baseUrl: "about:blank" }
             : { uri: url }
         }
-        userAgent="NEXORA-Maps/0.1 (private planning preview)"
+        userAgent={MAP_USER_AGENT}
         javaScriptEnabled
         onMessage={(e) => {
           try {
