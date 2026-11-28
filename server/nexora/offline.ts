@@ -1,13 +1,7 @@
 import type { Express } from "express";
 import { createHash } from "crypto";
-import {
-  closeSync,
-  existsSync,
-  openSync,
-  readFileSync,
-  readSync,
-  statSync,
-} from "fs";
+import { createReadStream } from "fs";
+import { readFile, stat } from "fs/promises";
 import path from "path";
 import {
   OFFLINE_PACK_FILES,
@@ -24,55 +18,67 @@ export const offlineDataDir = () =>
 
 /** Hashes are cached per path + size + mtime, so a rebuilt pack is checked again. */
 const hashCache = new Map<string, { key: string; sha256: string }>();
+/** V5-OFF-02: one hash in flight per path + version; concurrent requests share it. */
+const hashInFlight = new Map<string, Promise<string>>();
 
-function sha256File(p: string, size: number, mtimeMs: number) {
-  const key = `${size}:${mtimeMs}`;
-  const hit = hashCache.get(p);
-  if (hit?.key === key) return hit.sha256;
-  const hash = createHash("sha256");
-  const buf = Buffer.alloc(1 << 20);
-  const fd = openSync(p, "r");
-  try {
-    let n: number;
-    while ((n = readSync(fd, buf, 0, buf.length, null)) > 0)
-      hash.update(buf.subarray(0, n));
-  } finally {
-    closeSync(fd);
-  }
-  const sha256 = hash.digest("hex");
-  hashCache.set(p, { key, sha256 });
-  return sha256;
+/** Streams the file through SHA-256 without blocking the event loop. */
+function hashStream(p: string) {
+  return new Promise<string>((resolve, reject) => {
+    const hash = createHash("sha256");
+    createReadStream(p, { highWaterMark: 1 << 20 })
+      .on("data", (chunk) => hash.update(chunk))
+      .on("error", reject)
+      .on("end", () => resolve(hash.digest("hex")));
+  });
 }
 
-function readManifest(id: string): PackManifest | null {
+export function sha256File(p: string, size: number, mtimeMs: number) {
+  const key = `${size}:${mtimeMs}`;
+  const hit = hashCache.get(p);
+  if (hit?.key === key) return Promise.resolve(hit.sha256);
+  const flightKey = `${p}\0${key}`;
+  const pending = hashInFlight.get(flightKey);
+  if (pending) return pending;
+  const job = hashStream(p)
+    .then((sha256) => {
+      hashCache.set(p, { key, sha256 });
+      return sha256;
+    })
+    .finally(() => hashInFlight.delete(flightKey));
+  hashInFlight.set(flightKey, job);
+  return job;
+}
+
+async function readManifest(id: string): Promise<PackManifest | null> {
   const file = path.join(offlineDataDir(), id, "manifest.json");
-  if (!existsSync(file)) return null;
   try {
     const manifest = packManifestSchema.parse(
-      JSON.parse(readFileSync(file, "utf8")),
+      JSON.parse(await readFile(file, "utf8")),
     );
     // A manifest only counts if every file it lists is on disk with that size and hash,
     // so the server never advertises a pack the app would reject (GEO-002).
     for (const name of OFFLINE_PACK_FILES) {
       const meta = manifest.files[name];
+      if (!meta) return null;
       const p = path.join(offlineDataDir(), id, name);
-      if (!meta || !existsSync(p)) return null;
-      const st = statSync(p);
-      if (st.size !== meta.bytes || sha256File(p, st.size, st.mtimeMs) !== meta.sha256)
+      const st = await stat(p);
+      if (st.size !== meta.bytes || (await sha256File(p, st.size, st.mtimeMs)) !== meta.sha256)
         return null;
     }
     return manifest;
   } catch {
+    // Missing manifest or file, bad JSON, or a read error: not built.
     return null;
   }
 }
 
 export function registerOfflineRoutes(app: Express) {
-  app.get("/api/nexora/offline/regions", (_req, res) => {
+  app.get("/api/nexora/offline/regions", async (_req, res) => {
+    const manifests = await Promise.all(OFFLINE_REGIONS.map((r) => readManifest(r.id)));
     res.setHeader("Cache-Control", "no-store");
     res.json({
-      regions: OFFLINE_REGIONS.map((r) => {
-        const manifest = readManifest(r.id);
+      regions: OFFLINE_REGIONS.map((r, i) => {
+        const manifest = manifests[i];
         return {
           ...r,
           available: Boolean(manifest),
@@ -86,7 +92,7 @@ export function registerOfflineRoutes(app: Express) {
       shellAssets: OFFLINE_SHELL_ASSETS,
     });
   });
-  app.get("/api/nexora/offline/regions/:id/:file", (req, res) => {
+  app.get("/api/nexora/offline/regions/:id/:file", async (req, res) => {
     const id = offlineRegionId.safeParse(req.params.id);
     const file = String(req.params.file);
     const allowed = [...OFFLINE_PACK_FILES, "manifest.json"] as string[];
@@ -94,7 +100,7 @@ export function registerOfflineRoutes(app: Express) {
       res.status(404).json({ error: "Unknown offline region file." });
       return;
     }
-    const manifest = readManifest(id.data);
+    const manifest = await readManifest(id.data);
     if (!manifest) {
       res.status(404).json({ error: "Offline region is not built." });
       return;
