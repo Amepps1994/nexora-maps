@@ -23,7 +23,7 @@ import {
   AVOIDANCES,
   AVOIDANCE_LABELS,
   MAX_INTERMEDIATE_STOPS,
-  nextUkTime,
+  resolveUkTime,
   scheduleEstimate,
   ukClockLabel,
 } from "@/shared/nexora/itinerary";
@@ -464,8 +464,12 @@ export function Panels({
   );
   const supportedAvoid: string[] =
     n.capabilities?.routing?.avoid?.driving ?? [];
+  // V6-PLAN-01: a time in the spring-forward gap is refused with its reason; a
+  // time in the autumn fold uses its earliest future occurrence (label shows BST/GMT).
+  const scheduleTime =
+    n.scheduleKind === "now" ? null : resolveUkTime(n.scheduleTime, now);
   const scheduleAt =
-    n.scheduleKind === "now" ? undefined : nextUkTime(n.scheduleTime, now);
+    scheduleTime === null ? undefined : scheduleTime.ok ? scheduleTime.at : null;
   const schedule =
     n.route && (n.scheduleKind === "now" || scheduleAt !== null)
       ? scheduleEstimate({
@@ -1217,11 +1221,18 @@ export function Panels({
             )}
             {n.scheduleKind !== "now" &&
               n.scheduleTime.length > 0 &&
-              scheduleAt === null && (
+              scheduleTime !== null &&
+              !scheduleTime.ok && (
                 <Text style={[s.rowDetail, { color: "#BD3445" }]}>
-                  Enter a 24-hour time such as 08:30.
+                  {scheduleTime.reason}
                 </Text>
               )}
+            {scheduleTime?.ok && scheduleTime.fold && (
+              <Text style={[s.rowDetail, { color: muted }]}>
+                UK clocks go back that night, so this time happens twice. Using the{" "}
+                {scheduleTime.fold === "first" ? "first (BST)" : "second (GMT)"} one.
+              </Text>
+            )}
             {schedule && !schedule.ok && (
               <Text style={[s.rowDetail, { color: "#BD3445" }]}>
                 {schedule.reason}

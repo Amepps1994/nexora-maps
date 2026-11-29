@@ -187,19 +187,76 @@ export function ukClockLabel(ms: number, now?: number): string {
     : `${DAYS[local.getUTCDay()]} ${local.getUTCDate()} ${MONTHS[local.getUTCMonth()]} ${time}`;
 }
 
-/** Parse "HH:MM" as a time in UK local time on the next occurrence (today, or
- * tomorrow if already passed by more than the tolerance). Returns Unix ms or null. */
-export function nextUkTime(hhmm: string, now: number): number | null {
+/**
+ * Result of reading "HH:MM" as UK wall-clock time (V6-PLAN-01).
+ *
+ * Clock-change policy:
+ * - Gap (spring forward, last Sunday of March): 01:00-01:59 does not exist in the
+ *   UK. Such a time is refused with a reason ("gap"); it is never silently moved
+ *   to 02:xx. Once the clocks have already gone forward that day, the time simply
+ *   means tomorrow, which does exist.
+ * - Fold (fall back, last Sunday of October): 01:00-01:59 happens twice, first in
+ *   BST then in GMT. The earliest occurrence that is not in the past is used, and
+ *   `fold` says which one it is, so the label can show the zone (BST/GMT).
+ * Durations stay free-flow estimates: nothing here changes with the time of day.
+ */
+export type UkTimeResult =
+  | { ok: true; at: number; fold: null | "first" | "second" }
+  | { ok: false; reason: string; gap?: true };
+
+/** Parse "HH:MM" as UK local time on its next occurrence (today, or tomorrow if
+ * already passed by more than the tolerance). See UkTimeResult for the
+ * clock-change policy. */
+export function resolveUkTime(hhmm: string, now: number): UkTimeResult {
   const m = /^\s*([01]?\d|2[0-3]):([0-5]\d)\s*$/.exec(hhmm);
-  if (!m || !Number.isFinite(now)) return null;
+  if (!m || !Number.isFinite(now))
+    return { ok: false, reason: "Enter a 24-hour time such as 08:30." };
   const hours = Number(m[1]);
   const minutes = Number(m[2]);
+  const localNow = new Date(now + ukOffsetMinutes(now) * 60_000);
+  const earliest = now - SCHEDULE_POLICY.pastToleranceMs;
   for (const dayOffset of [0, 1]) {
-    const candidate = ukWallClockToUtc(now, dayOffset, hours, minutes);
-    if (candidate === null) return null;
-    if (candidate >= now - SCHEDULE_POLICY.pastToleranceMs) return candidate;
+    const wall = Date.UTC(
+      localNow.getUTCFullYear(),
+      localNow.getUTCMonth(),
+      localNow.getUTCDate() + dayOffset,
+      hours,
+      minutes,
+    );
+    const instants = ukWallClockInstants(wall);
+    if (!instants.length) {
+      // Gap. On the change day itself, a gap time is "passed" once the clocks
+      // have gone forward (the local clock already reads 02:00 or later).
+      // The clocks change at the start of the missing hour (01:00 GMT = 01:00 UTC).
+      const changeAt = wall - (wall % 3_600_000);
+      if (dayOffset === 0 && changeAt <= now) continue;
+      const day = new Date(wall);
+      return {
+        ok: false,
+        gap: true,
+        reason: `${pad2(hours)}:${pad2(minutes)} does not exist on ${DAYS[day.getUTCDay()]} ${day.getUTCDate()} ${MONTHS[day.getUTCMonth()]}: UK clocks go forward from 01:00 GMT to 02:00 BST. Choose a time before 01:00 or from 02:00.`,
+      };
+    }
+    const index = instants.findIndex((t) => t >= earliest);
+    if (index >= 0)
+      return {
+        ok: true,
+        at: instants[index],
+        fold: instants.length === 2 ? (index === 0 ? "first" : "second") : null,
+      };
   }
-  return null;
+  return { ok: false, reason: "Enter a 24-hour time such as 08:30." };
+}
+
+/** Next occurrence of "HH:MM" in UK time as Unix ms, or null when the text is not
+ * a time or the time does not exist (spring-forward gap). See resolveUkTime. */
+export function nextUkTime(hhmm: string, now: number): number | null {
+  const r = resolveUkTime(hhmm, now);
+  return r.ok ? r.at : null;
+}
+
+function pad2(n: number): string {
+  return String(n).padStart(2, "0");
 }
 
 /** Offset of Europe/London from UTC in minutes at instant `t` (0 or 60). */
@@ -216,24 +273,19 @@ export function ukOffsetMinutes(t: number): number {
   return t >= lastSunday(2) && t < lastSunday(9) ? 60 : 0;
 }
 
-function ukWallClockToUtc(
-  now: number,
-  dayOffset: number,
-  hours: number,
-  minutes: number,
-): number | null {
-  const localNow = new Date(now + ukOffsetMinutes(now) * 60_000);
-  const guess = Date.UTC(
-    localNow.getUTCFullYear(),
-    localNow.getUTCMonth(),
-    localNow.getUTCDate() + dayOffset,
-    hours,
-    minutes,
-  );
-  // Resolve offset at the target instant (handles the two DST change days).
-  const first = guess - ukOffsetMinutes(guess) * 60_000;
-  const resolved = guess - ukOffsetMinutes(first) * 60_000;
-  return Number.isFinite(resolved) ? resolved : null;
+/**
+ * Every UTC instant whose UK wall-clock reading is `wall` (a wall-clock time
+ * encoded as if it were UTC), earliest first: none in the spring gap, two in the
+ * autumn fold, otherwise one.
+ */
+export function ukWallClockInstants(wall: number): number[] {
+  if (!Number.isFinite(wall)) return [];
+  const out: number[] = [];
+  for (const offset of [60, 0]) {
+    const t = wall - offset * 60_000;
+    if (ukOffsetMinutes(t) === offset) out.push(t);
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------
