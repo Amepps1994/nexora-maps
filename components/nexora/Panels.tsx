@@ -58,6 +58,11 @@ import {
   isOfflinePlace,
 } from "@/shared/nexora/offline";
 import { PLACE_CATEGORIES } from "@/shared/nexora/places";
+import {
+  mapStyleLine,
+  PROVIDER_ROWS,
+  privacyScreenLines,
+} from "@/shared/nexora/data-flows";
 import { nearbyStatusLine } from "@/lib/nexora-controllers";
 
 /** Feather icon for a place row, from its live category label. */
@@ -1415,9 +1420,7 @@ export function Panels({
         )}
         {row(
           n.prefs.mapView === "3d" ? "3D street map" : "Flat street map",
-          n.prefs.mapView === "3d"
-            ? "Available · OpenFreeMap vector tiles with OpenStreetMap buildings"
-            : "Available · OpenStreetMap raster",
+          mapStyleLine(n.prefs.mapView),
           "map",
         )}
         {traffic &&
@@ -1444,12 +1447,12 @@ export function Panels({
         <Badge text="Private development preview" warning dark={dark} />
         {row(
           "Interactive map",
-          "OpenStreetMap raster · online viewing only",
+          PROVIDER_ROWS.map,
           "map",
         )}
         {row(
           "Driving, walking and cycling",
-          "Separate OSRM test profiles · no SLA or live traffic",
+          PROVIDER_ROWS.routing,
           "navigation",
         )}
         {row(
@@ -1461,7 +1464,7 @@ export function Panels({
         )}
         {row(
           "Nearby places",
-          "OpenStreetMap via Overpass · live, free, no business hours or reviews",
+          PROVIDER_ROWS.nearby,
           "compass",
         )}
         {row(
@@ -1555,7 +1558,7 @@ export function Panels({
             color={dark ? "#62D6BB" : palette.teal}
           />
           <Text style={[s.rowTitle, { color: ink }]}>
-            No account. No location trail.
+            No account. No GPS track stored.
           </Text>
           <Text style={[s.subtitle, { color: muted }]}>
             Preferences, bookmarks and test reports stay on this device. No
@@ -1639,11 +1642,10 @@ export function Panels({
             />
           </View>
         )}
+        {/* V6-PRIV-01: one factual source, shared/nexora/data-flows.ts. */}
+        {note(privacyScreenLines().join(" "))}
         {note(
-          "Map tile requests reveal the viewed area to OSM. Test routing sends only the requested endpoints to OSRM. These external services have their own privacy policies. No GPS history is uploaded.",
-        )}
-        {note(
-          "Privacy and legal notices are draft documentation. DPIA, legal review and native permission validation remain required before beta.",
+          "These services have their own privacy policies. Privacy and legal notices are draft documentation: the data controller, contact and retention details are not decided yet, and DPIA and legal review remain required before beta.",
         )}
       </>
     );

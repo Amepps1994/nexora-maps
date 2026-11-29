@@ -113,9 +113,27 @@ const config: ExpoConfig = {
       "ACCESS_COARSE_LOCATION",
       "ACCESS_FINE_LOCATION",
     ],
-    // NEXORA never records audio (voice guidance is text-to-speech only), so strip the
-    // microphone permission even if a dependency's manifest tries to merge it in (PRIV-001).
-    blockedPermissions: ["android.permission.RECORD_AUDIO"],
+    // V6-PRIV-02: no Android backup of NEXORA's data (plugins/with-android-privacy.js adds the
+    // backup and data-extraction rules that also cover Android 12+ device transfer).
+    allowBackup: false,
+    // Permissions NEXORA does not use, stripped even if the Expo template or a dependency merges
+    // them in. Rationale per permission: docs/PRIVACY_SECURITY.md "Android permission inventory".
+    blockedPermissions: [
+      // PRIV-001: voice guidance is text-to-speech only; NEXORA never records audio.
+      "android.permission.RECORD_AUDIO",
+      // V6-PRIV-02: Expo template; draws no overlay over other apps.
+      "android.permission.SYSTEM_ALERT_WINDOW",
+      // V6-PRIV-02: expo-file-system / template; all files live in app-private storage and
+      // export uses the system share sheet.
+      "android.permission.READ_EXTERNAL_STORAGE",
+      "android.permission.WRITE_EXTERNAL_STORAGE",
+      // V6-PRIV-02: expo-notifications reschedules timed notifications after reboot; NEXORA only
+      // shows an immediate guidance card while guidance runs, so nothing needs restoring.
+      "android.permission.RECEIVE_BOOT_COMPLETED",
+      // V6-PRIV-02: no sign-in, so no biometric prompt.
+      "android.permission.USE_BIOMETRIC",
+      "android.permission.USE_FINGERPRINT",
+    ],
     intentFilters: [
       {
         action: "VIEW",
@@ -158,6 +176,7 @@ const config: ExpoConfig = {
       },
     ],
     ["./plugins/with-car-displays.js", carDisplays],
+    "./plugins/with-android-privacy.js",
     carDisplays.carPlay
       ? (["expo-font", { ios: { fonts: ["./assets/fonts/nexora_car_icons.ttf"] } }] as [
           string,
