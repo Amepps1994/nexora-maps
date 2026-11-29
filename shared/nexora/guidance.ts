@@ -42,6 +42,23 @@ export const GUIDANCE_POLICY = {
   arrivalRadiusM: 25,
   /** Matching may not jump backwards more than this (GPS noise near loops). */
   backtrackToleranceM: 60,
+  /**
+   * GEO-001: how far along the route the match may move forward since the last
+   * matched fix. Reach = elapsed seconds x max(mode ceiling, reported or derived
+   * speed x speedSlack) + slackM + 2 x accuracy. The bound grows with elapsed
+   * time, so a long gap (tunnel, weak signal) can still reacquire far ahead, and a
+   * fast vehicle reporting its speed is never capped by the mode ceiling. Where a
+   * route overlaps itself (out-and-back, parallel roads, figure-of-eight) a later
+   * pass that could not have been reached yet is never chosen, so stops are not
+   * skipped and a later pass never "arrives". A fix with nothing plausible in
+   * reach is off-route and goes through the normal confirmation and reroute; a
+   * reroute starts a fresh tracker, which acquires without a bound.
+   */
+  forwardReach: {
+    maxSpeedMps: { driving: 50, cycling: 20, walking: 8 } as Record<GuidanceMode, number>,
+    speedSlack: 1.5,
+    slackM: 50,
+  },
   /** Prompt distances before each manoeuvre, largest first. */
   promptBandsM: {
     driving: [800, 300, 60],
@@ -91,8 +108,9 @@ export interface Projection {
   segment: number;
 }
 
-/** Equirectangular projection of `p` onto segment a-b; accurate to <0.1% at city scale. */
-function projectSegment(p: Coord, a: Coord, b: Coord) {
+/** Equirectangular projection of `p` onto segment a-b, limited to the part of the
+ * segment between tMin and tMax; accurate to <0.1% at city scale. */
+function projectSegment(p: Coord, a: Coord, b: Coord, tMin = 0, tMax = 1) {
   const rad = Math.PI / 180;
   const k = Math.cos(p[1] * rad);
   const ax = (a[0] - p[0]) * k,
@@ -102,7 +120,7 @@ function projectSegment(p: Coord, a: Coord, b: Coord) {
   const dx = bx - ax,
     dy = by - ay;
   const len2 = dx * dx + dy * dy;
-  const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, -(ax * dx + ay * dy) / len2));
+  const t = len2 === 0 ? tMin : Math.max(tMin, Math.min(tMax, -(ax * dx + ay * dy) / len2));
   const offsetM = Math.hypot(ax + t * dx, ay + t * dy) * rad * EARTH_RADIUS_M;
   const point: Coord = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
   return { t, offsetM, point };
@@ -111,13 +129,18 @@ function projectSegment(p: Coord, a: Coord, b: Coord) {
 /**
  * Snap a fix to the route. With a previous along-route distance, segments that
  * would move the match backwards by more than backtrackToleranceM are ignored
- * unless nothing ahead is within the off-route threshold (overlapping loops).
- * Without one (first fix), the earliest pass within 15 m of the closest wins.
+ * unless nothing ahead is within 15 m of the closest point (overlapping loops),
+ * in which case the closest point at or before `maxAlongM` is used.
+ * `maxAlongM` is the furthest along-route distance the user could plausibly have
+ * reached (GEO-001, see forwardReach): nothing beyond it is ever returned.
+ * Without a previous distance (first fix), the earliest pass within 15 m of the
+ * closest wins.
  */
 export function projectOnRoute(
   index: RouteIndex,
   p: Coord,
   previousAlongM: number | null = null,
+  maxAlongM: number = Infinity,
 ): Projection {
   if (!validateCoord(p)) throw new RangeError("Invalid position");
   const g = index.route.geometry;
@@ -127,14 +150,24 @@ export function projectOnRoute(
     previousAlongM === null
       ? -Infinity
       : previousAlongM - GUIDANCE_POLICY.backtrackToleranceM;
+  const maxAlong = Number.isNaN(maxAlongM) ? Infinity : Math.max(0, maxAlongM);
   for (let i = 0; i < g.length - 1; i++) {
-    const { t, offsetM, point } = projectSegment(p, g[i], g[i + 1]);
-    const segLen = index.cumulativeM[i + 1] - index.cumulativeM[i];
-    const alongM = index.cumulativeM[i] + t * segLen;
+    const start = index.cumulativeM[i];
+    if (start > maxAlong) break;
+    const segLen = index.cumulativeM[i + 1] - start;
+    // Only the part of this segment that lies within reach is a candidate.
+    const tMax = segLen > 0 ? Math.min(1, (maxAlong - start) / segLen) : 1;
+    const { t, offsetM, point } = projectSegment(p, g[i], g[i + 1], 0, tMax);
+    const alongM = start + t * segLen;
     const candidate = { alongM, offsetM, point, segment: i };
     if (!best || offsetM < best.offsetM - 0.5) best = candidate;
     if (alongM >= minAlong && (!bestAhead || offsetM < bestAhead.offsetM - 0.5))
       bestAhead = candidate;
+  }
+  if (!best) {
+    // Unreachable with maxAlong >= 0 (segment 0 starts at 0); kept for safety.
+    const { offsetM, point } = projectSegment(p, g[0], g[1], 0, 0);
+    return { alongM: 0, offsetM, point, segment: 0 };
   }
   if (previousAlongM === null) {
     // First fix: where the route passes the same place twice (a round trip
@@ -142,14 +175,15 @@ export function projectOnRoute(
     // earliest pass, not the end. Otherwise GPS noise can snap the very first fix
     // to the final segment and the trip "arrives" at once (BUG-003).
     for (let i = 0; i < g.length - 1; i++) {
+      if (index.cumulativeM[i] > maxAlong) break;
       const { t, offsetM, point } = projectSegment(p, g[i], g[i + 1]);
-      if (offsetM > best!.offsetM + 15) continue;
+      if (offsetM > best.offsetM + 15) continue;
       const segLen = index.cumulativeM[i + 1] - index.cumulativeM[i];
       return { alongM: index.cumulativeM[i] + t * segLen, offsetM, point, segment: i };
     }
   }
-  if (bestAhead && bestAhead.offsetM <= best!.offsetM + 15) return bestAhead;
-  return best!;
+  if (bestAhead && bestAhead.offsetM <= best.offsetM + 15) return bestAhead;
+  return best;
 }
 
 /** Index of the step whose manoeuvre is the next one ahead of `alongM`. */
@@ -188,6 +222,9 @@ export interface TrackerState {
   lastFix: GuidanceFix | null;
   /** True once off-route is confirmed by the shared reroute thresholds. */
   offRouteConfirmed: boolean;
+  /** Timestamp of the fix that last set `alongM` (null until the first match).
+   * The forward reach bound (GEO-001) grows from this time. */
+  matchedAt: number | null;
 }
 
 export function initialTracker(): TrackerState {
@@ -201,7 +238,31 @@ export function initialTracker(): TrackerState {
     accuracyM: null,
     lastFix: null,
     offRouteConfirmed: false,
+    matchedAt: null,
   };
+}
+
+/**
+ * Furthest along-route distance a fix can plausibly match, given the last matched
+ * fix (GEO-001). Infinity when there is no earlier match (acquiring, or a fresh
+ * tracker after a reroute).
+ */
+export function forwardReachM(
+  state: TrackerState,
+  fix: GuidanceFix,
+  speedMps: number | null,
+  accuracyM: number,
+  mode: GuidanceMode,
+): number {
+  if (state.status === "acquiring" || state.matchedAt === null) return Infinity;
+  const policy = GUIDANCE_POLICY.forwardReach;
+  const elapsedS = Math.max(0, (fix.timestamp - state.matchedAt) / 1000);
+  const speedCeiling = Math.max(
+    policy.maxSpeedMps[mode],
+    speedMps !== null && Number.isFinite(speedMps) ? speedMps * policy.speedSlack : 0,
+  );
+  const reach = elapsedS * speedCeiling + policy.slackM + 2 * accuracyM;
+  return state.alongM + reach;
 }
 
 function derivedSpeed(prev: GuidanceFix | null, fix: GuidanceFix): number | null {
@@ -240,7 +301,8 @@ export function trackFix(
     };
   }
   const prevAlong = state.status === "acquiring" ? null : state.alongM;
-  const proj = projectOnRoute(index, fix.coord, prevAlong);
+  const maxAlong = forwardReachM(state, fix, speedMps, accuracyM, mode);
+  const proj = projectOnRoute(index, fix.coord, prevAlong, maxAlong);
   const threshold = Math.max(
     GUIDANCE_POLICY.offRouteDistanceM[mode],
     accuracyM * 1.5,
@@ -280,6 +342,7 @@ export function trackFix(
     position: proj.point,
     offRouteSamples: 0,
     offRouteConfirmed: false,
+    matchedAt: fix.timestamp,
   };
 }
 
