@@ -6,8 +6,10 @@ import {
   GUEST_RECOVERY_KEY,
   GUEST_SCHEMA_VERSION,
   GUEST_STORE_KEY,
+  GuestCapacityError,
   GuestDeleteError,
   guestExport,
+  toggleSavedPlace,
   parseGuestData,
   emptyGuestData,
   type StorageLike,
@@ -298,7 +300,7 @@ describe("guest data schema (V6-DATA-01)", () => {
     const r = parseGuestData(JSON.stringify({ ...v1Payload, saved: many }));
     expect(r.data.saved).toHaveLength(GUEST_LIMITS.saved);
     expect(r.status).toBe("recovered");
-    expect(parseGuestData("x".repeat(GUEST_LIMITS.maxBytes + 1)).status).toBe("malformed");
+    expect(parseGuestData("x".repeat(GUEST_LIMITS.maxTextLength + 1)).status).toBe("malformed");
   });
 
   it("reads known fields from a newer app's data and flags it", () => {
@@ -349,6 +351,145 @@ describe("guest data schema (V6-DATA-01)", () => {
     expect(out.formatVersion).toBe(2);
     expect(out.exportedAt).toBe("1970-01-01T00:00:00.000Z");
     expect(out.storage).toBe("local guest only");
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* POSTV6-DATA-01: saved places capacity is enforced when saving        */
+/* ------------------------------------------------------------------ */
+
+const placesN = (n: number, from = 0) =>
+  Array.from({ length: n }, (_, i) => ({ ...placeA, id: `p${from + i}`, name: `Place ${from + i}` }));
+const withSaved = (n: number) => ({ ...emptyGuestData(), saved: placesN(n) });
+const newPlace = { ...placeA, id: "new", name: "New place" };
+
+describe("saved places capacity (POSTV6-DATA-01)", () => {
+  it("499 saved: a new place is added, reaching exactly the limit", () => {
+    const r = toggleSavedPlace(placesN(499), newPlace);
+    expect(r.outcome).toBe("added");
+    expect(r.list).toHaveLength(GUEST_LIMITS.saved);
+    expect(r.list.at(-1)).toEqual(newPlace);
+  });
+
+  it("500 saved: a new place is refused and the list is unchanged", () => {
+    const before = placesN(500);
+    const r = toggleSavedPlace(before, newPlace);
+    expect(r.outcome).toBe("full");
+    expect(r.list).toEqual(before);
+    expect(before).toHaveLength(500);
+  });
+
+  it("at the limit, unsaving still works and frees one slot for a new save", () => {
+    const removed = toggleSavedPlace(placesN(500), { ...placeA, id: "p7" });
+    expect(removed.outcome).toBe("removed");
+    expect(removed.list).toHaveLength(499);
+    expect(removed.list.some((p) => p.id === "p7")).toBe(false);
+    const added = toggleSavedPlace(removed.list, newPlace);
+    expect(added.outcome).toBe("added");
+    expect(added.list).toHaveLength(500);
+  });
+
+  it("a duplicate save never adds a second copy, at or below the limit", () => {
+    for (const n of [1, 499, 500]) {
+      const r = toggleSavedPlace(placesN(n), { ...placeA, id: "p0" });
+      expect(r.outcome).toBe("removed");
+      expect(r.list.filter((p) => p.id === "p0")).toHaveLength(0);
+      expect(r.list).toHaveLength(n - 1);
+    }
+  });
+
+  it("500 saved: stored, exported and reloaded results agree", async () => {
+    const m = memoryStorage();
+    const store = createGuestStore(m.storage);
+    const data = withSaved(500);
+    expect(await store.save(data)).toBe("saved");
+    const reloaded = await createGuestStore(m.storage).load();
+    expect(reloaded.status).toBe("ok");
+    expect(reloaded.dropped).toBe(0);
+    expect(reloaded.data.saved).toEqual(data.saved);
+    expect(JSON.parse(m.map.get(GUEST_STORE_KEY)!).saved).toHaveLength(500);
+    expect(JSON.parse(guestExport(reloaded.data)).saved).toEqual(data.saved);
+    expect(m.map.has(GUEST_RECOVERY_KEY)).toBe(false);
+  });
+
+  it("501 saved is refused by the store: nothing written, the previous copy and other keys kept", async () => {
+    const prior = JSON.stringify({ schemaVersion: GUEST_SCHEMA_VERSION, ...withSaved(500) });
+    const m = memoryStorage({ [GUEST_STORE_KEY]: prior, "other-feature": "keep" });
+    const store = createGuestStore(m.storage);
+    const err = await store.save(withSaved(501)).catch((e) => e);
+    expect(err).toBeInstanceOf(GuestCapacityError);
+    expect(err.reason).toBe("saved");
+    expect(m.calls).toEqual([]);
+    expect(m.map.get(GUEST_STORE_KEY)).toBe(prior);
+    expect(m.map.get("other-feature")).toBe("keep");
+    // The queue is not poisoned: the next valid save is written.
+    expect(await store.save(withSaved(500))).toBe("saved");
+  });
+
+  it("an existing 501-place record (older app) loads 500 and keeps the full original as recovery", async () => {
+    const raw = JSON.stringify({ schemaVersion: GUEST_SCHEMA_VERSION, ...withSaved(501) });
+    const m = memoryStorage({ [GUEST_STORE_KEY]: raw });
+    const store = createGuestStore(m.storage);
+    const r = await store.load();
+    expect(r.status).toBe("recovered");
+    expect(r.dropped).toBe(1);
+    expect(r.data.saved).toHaveLength(500);
+    expect(m.map.get(GUEST_RECOVERY_KEY)).toBe(raw);
+    expect(toggleSavedPlace(r.data.saved, newPlace).outcome).toBe("full");
+    await store.save(r.data);
+    expect(m.map.get(GUEST_RECOVERY_KEY)).toBe(raw);
+  });
+
+  it("a legacy 1.x record at the limit migrates in full and is then full", () => {
+    const r = parseGuestData(JSON.stringify({ ...v1Payload, saved: placesN(500) }));
+    expect(r.status).toBe("migrated");
+    expect(r.data.saved).toHaveLength(500);
+    expect(toggleSavedPlace(r.data.saved, newPlace).outcome).toBe("full");
+  });
+
+  it("delete then save: the store accepts a fresh list after deleting a full one", async () => {
+    const m = memoryStorage();
+    const store = createGuestStore(m.storage);
+    await store.save(withSaved(500));
+    await store.delete();
+    const fresh = toggleSavedPlace(emptyGuestData().saved, newPlace);
+    expect(fresh.outcome).toBe("added");
+    expect(await store.save({ ...emptyGuestData(), saved: fresh.list })).toBe("saved");
+    const r = await createGuestStore(m.storage).load();
+    expect(r.data.saved).toEqual([newPlace]);
+  });
+
+  it("a failed storage write rejects as a storage error, keeps the old copy, and a retry is written", async () => {
+    const prior = JSON.stringify({ schemaVersion: GUEST_SCHEMA_VERSION, ...withSaved(499) });
+    const m = memoryStorage({ [GUEST_STORE_KEY]: prior });
+    m.fail.set = 1;
+    const store = createGuestStore(m.storage);
+    const err = await store.save(withSaved(500)).catch((e) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(GuestCapacityError);
+    expect(m.map.get(GUEST_STORE_KEY)).toBe(prior);
+    expect(await store.save(withSaved(500))).toBe("saved");
+    expect((await createGuestStore(m.storage).load()).data.saved).toHaveLength(500);
+  });
+
+  it("text that would be unreadable on reload is never written", async () => {
+    const m = memoryStorage();
+    const store = createGuestStore(m.storage);
+    const huge = { ...emptyGuestData(), prefs: { pad: "x".repeat(GUEST_LIMITS.maxTextLength) } };
+    const err = await store.save(huge).catch((e) => e);
+    expect(err).toBeInstanceOf(GuestCapacityError);
+    expect(err.reason).toBe("size");
+    expect(m.map.has(GUEST_STORE_KEY)).toBe(false);
+  });
+
+  it("the app checks capacity before saving and says so instead of reporting success", async () => {
+    const { readFileSync } = await import("node:fs");
+    const src = readFileSync("hooks/use-nexora.ts", "utf8");
+    const fn = src.slice(src.indexOf("function savePlace("), src.indexOf("function inject("));
+    expect(fn).toContain("toggleSavedPlace(saved, place)");
+    expect(fn.indexOf('outcome === "full"')).toBeLessThan(fn.indexOf("setSaved("));
+    expect(fn).toMatch(/Saved places are full/);
+    expect(fn).not.toMatch(/\[\.\.\.prev, place\]/);
   });
 });
 
