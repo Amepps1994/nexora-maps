@@ -10,7 +10,7 @@
  * Everything here is unverified for road use until tested in a real car (ROADMAP
  * CAR-DISPLAYS). Simulated guidance is labelled as simulation on the car screen.
  */
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Platform, Text, View, type LayoutChangeEvent } from "react-native";
 import Svg, { Circle, Polyline } from "react-native-svg";
 import Constants from "expo-constants";
@@ -24,7 +24,7 @@ import {
 import { sendCarCommand, subscribeCarGuidance } from "./guidance-bus";
 import { CAR_GLYPHS, CAR_ICON_FONT, type CarGlyphName } from "./car-icons";
 import { readCarFlags, type CarConnection } from "./car-status";
-import { coordBounds, simplifyForDisplay } from "@/shared/nexora/route-limits";
+import { createCarOverviewCache } from "@/shared/nexora/car-overview";
 import type {
   MapTemplateConfig,
   RoutingManeuver,
@@ -210,18 +210,15 @@ function CarMapScreen() {
       height: e.nativeEvent.layout.height,
     });
 
-  // V6-CAR-01: simplify the static overview once per route (bounded points, declared error
-  // budget), and take the bounds by loop: spreading a long route into Math.min overflows.
-  const g = s?.geometry ?? [];
-  const routeKey = g.length
-    ? `${s?.tripId}|${g.length}|${g[0]}|${g[g.length - 1]}`
-    : "";
-  const line = useMemo(
-    () => (routeKey ? simplifyForDisplay(g) : []),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [routeKey],
+  // V6-CAR-01 / POSTV6-CAR-01: simplify the static overview once per geometry revision
+  // (bounded points, declared error budget; bounds by loop). The revision covers every
+  // coordinate, so a different route with a repeated provider id still redraws, and GPS
+  // updates on the same route reuse the cached line.
+  const [overviewCache] = useState(createCarOverviewCache);
+  const { line, bounds } = overviewCache.get(
+    s?.geometryRevision ?? "",
+    s?.geometry ?? [],
   );
-  const bounds = useMemo(() => coordBounds(line), [line]);
 
   let points = "";
   let dot: { x: number; y: number } | null = null;

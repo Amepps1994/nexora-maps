@@ -426,6 +426,7 @@ describe("notification prompt timing (UX-010)", () => {
       metric: true,
       statusLine: "Unverified for road use",
       geometry: [],
+      geometryRevision: "",
       position: null,
       ...over,
     });
