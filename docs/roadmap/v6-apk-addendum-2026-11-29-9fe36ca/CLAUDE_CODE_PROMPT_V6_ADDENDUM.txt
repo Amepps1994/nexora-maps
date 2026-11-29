@@ -1,0 +1,58 @@
+NEXORA MAPS — V6 ADDENDUM WORK BRIEF (revised 29 November 2026)
+Baseline: main 9fe36ca45fd6ce889c0f51376b79e0db6471ab24 (app 1.5.1, versionCode 12). Roadmap: V6 addendum, not V7.
+Repository: github.com/Amepps1994/nexora-maps; PC working copy C:\Users\andre\Documents\NEXORA-Maps.
+
+AUTHORITY
+This brief by itself authorises review, reconciliation and documentation. It does not authorise application edits,
+dependency installs/upgrades, native or EAS builds, APK install/execution, emulator/device runs, paid services,
+account/signing/secret changes, provisioning, deployment or store submission. When the owner separately names a packet
+for implementation, do that packet's reversible local edits and focused checks without asking again. EAS builds follow
+docs/RELEASE.md (read it first; currently: Andrew's typed approval in the project thread, clean main, green CI on the
+exact SHA). Never print .env values, credentials, signing material or private journeys/GPS traces.
+
+READ FIRST
+docs/roadmap/v6-apk-addendum-2026-11-29-9fe36ca/ (README, EVIDENCE_REGISTER.csv, RECONCILIATION_V5_V6.csv,
+BACKLOG.csv, MILESTONES.md, VALIDATION.md, DEVICE_MATRIX.md, PRIVACY_ACCESSIBILITY_REVIEW.md,
+RELEASE_OPS_COMMERCIAL_GATES.md); then docs/RELEASE.md, docs/DEVICE_TEST_PLAN.md, docs/PRIVACY_SECURITY.md.
+If docs/roadmap/v6-audit-2026-11-28-65ab9cf/ and docs/roadmap/post-v6-update-2026-11-29-af4f01f/ are now on main,
+read them and merge any reconciliation rows missing from RECONCILIATION_V5_V6.csv (carry them unchanged). If they are
+still only on the PC, say so; do not reconstruct them from memory.
+Inspect git status/HEAD/recent commits before planning. Preserve dirty/untracked files. No resets, cleans, stashes
+that hide work, history rewrites or overwriting old audits.
+
+DONE — KEEP CREDIT, DO NOT REOPEN WITHOUT A NEW FAILING CASE
+GEO-001, V6-PLAN-01, V6-OFF-01, V6-OFF-02, V6-MAP-02, V6-CAP-01, V6-NOTIF-01, V6-DELETE-01, V6-DATA-01, V6-CAR-01
+(3f8bc65, 86a520e, 7813a05, cc60538; released af4f01f 1.5.0). POSTV6-MAP-01 (3f52fab), POSTV6-DATA-01 (4a71bf2),
+POSTV6-CAR-01 (2bf942b); released 9fe36ca 1.5.1. Native acceptance for all of them stays open.
+
+CURRENT EVIDENCE
+CI run 46270151538 on 9fe36ca: install, typecheck, lint (no warnings), 883/883 tests in 34 files, 0 skipped, 15
+browser checks, server build — all green. Older figures (854/32 at af4f01f) are historical. No device result exists on
+1.4.0, 1.5.0 or 1.5.1. APK sha256/signer/manifest facts are owner static inspection, not re-derived.
+
+PACKETS (details and acceptance in BACKLOG.csv)
+0. Housekeeping: commit the two PC-only roadmap folders; merge/close PR #44; DEVICE_TEST_PLAN row for build 12.
+1. QA and supply (V6-QA-01, V6-SUPPLY-01): seam tests (offline Retry with stable pack + stale events; command replay
+   after remount; route A/B same ids/count/endpoints different interior; unchanged-route GPS; saved places
+   499/500/501 with duplicate/delete/import/recovery/failure). Record exact env, commands, exit codes, totals, skips.
+   Missing browser = blocked, not pass. Inspect scripts before running them. 2–5 days.
+2. Privacy/permissions/a11y (V6-PRIV-01/02, V6-A11Y-01/02): replace Panels.tsx privacy text (still endpoint-only
+   OSRM) with one data-flow source; backup rules decision (allowBackup currently default true); merged-permission
+   inventory (SYSTEM_ALERT_WINDOW, boot, biometrics); deep-link allow-list for the manus* wildcard scheme without
+   changing package/scheme/signing; Android Auto host validation; targets 48 dp/44 pt, focus, contrast, reduced
+   motion, TalkBack/VoiceOver, large text. Owner decides controller/contact/retention and lock-screen visibility.
+   Privacy 2–5 days, a11y 1.5–3 days.
+3. Artifact and device proof (V6-REL-01, QA-004, V5-REL-01, V6-IOS-01): full per-build record incl. signer; compare
+   signer with build 11; run DEVICE_MATRIX.md only when separately authorised, passenger-operated/parked/controlled.
+   Android 2–4 days; iOS 5–10 days provisional.
+4. Operations/commercial (V5-POI-02, V6-PROV-01, V6-OPS-01, V6-PERF-01, V6-ARCH-01, V6-MON-01..03): durable quota,
+   provider register, mocks-only load tests, device profiling first, entitlements from real costs. Nothing is
+   purchased, provisioned or charged.
+5. One feature increment after correctness, chosen by the owner from existing IDs (V4-FEAT-01/02, FEAT-003,
+   V4-FEAT-03/04, FEAT-006). Check existing wiring first. Offline maps/search are not offline routing.
+
+DEFINITION OF DONE
+Documentation work: complete reviewable documents with explicit unknowns. Implementation work: the named scope, focused
+checks, updated evidence and status fields (implementation / automated / native / owner, each dated with confidence).
+Final report: what changed, checks actually run with results, preserved work, limits, exact paths. Never claim store
+approval, road safety, uptime, legal clearance, profitability or a deployed release without that evidence.
