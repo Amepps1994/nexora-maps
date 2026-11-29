@@ -134,6 +134,26 @@ export function packInstanceId(pack: object): number {
 }
 
 /**
+ * The page key JourneyMap gives each map page (the WebView / iframe `key`, the bridge page and
+ * the load-timer effect dependency). POSTV6-MAP-01: every source includes the Retry `attempt`.
+ * Before, the offline key was only region + pack instance, so with "Use offline map" on and the
+ * same installed pack, Retry left the key unchanged: the failed WebView was not remounted, the
+ * pack shell was not reloaded and no new load timers started, so Retry did nothing.
+ */
+export function mapPageKey(input: {
+  offline: boolean;
+  regionId?: string;
+  packId?: number;
+  view: string;
+  engine: string;
+  attempt: number;
+}): string {
+  return input.offline
+    ? `offline-${input.regionId}-${input.packId ?? 0}-${input.attempt}`
+    : `online-${input.view}-${input.engine}-${input.attempt}`;
+}
+
+/**
  * The per-map bridge state JourneyMap keeps for its whole life (across every page it shows):
  * which page is current, and the newest command id already sent to any page.
  */

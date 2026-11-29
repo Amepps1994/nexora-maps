@@ -94,6 +94,7 @@ Android phone (and iOS once there is an iOS build).
 | M-3 | 3D on a loop route (out and back) | The camera follows the road and does not flip | V4-MAP-03 | Not run |
 | M-4 | 3D with map tiles blocked, or switch theme while offline | Falls back to 2D with a notice; the route stays visible | V4-MAP-04 | Not run |
 | M-5 | 2D ↔ 3D toggle repeatedly, then end guidance | No blank map, no stuck loading state | V4-MAP-05 | Not run |
+| M-6 | Offline pack installed, Settings → "Use offline map" on. Make the pack fail to open (e.g. aeroplane mode plus a corrupted or half-deleted pack), wait for "Offline map pack could not be opened", restore the pack, tap Retry map | The map page reloads (loading, then the offline map), with no earlier zoom replayed; a fresh zoom tap still zooms once | POSTV6-MAP-01 | Not run |
 
 ## Expo SDK 58 upgrade (React Native 0.88, first APK after the upgrade)
 
