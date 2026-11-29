@@ -29,8 +29,16 @@ export const GUEST_EXPORT_FORMAT = "nexora-local-guest-export";
 export const GUEST_EXPORT_VERSION = 2;
 
 export const GUEST_LIMITS = {
-  /** Larger stored text is not parsed (kept in the recovery key instead). */
-  maxBytes: 2_000_000,
+  /**
+   * Longest stored text that is parsed, measured as JavaScript string length (UTF-16 code
+   * units), not UTF-8 bytes. Longer text is kept in the recovery key instead, and the store
+   * refuses to write text longer than this, so nothing it writes is unreadable on reload.
+   */
+  maxTextLength: 2_000_000,
+  /**
+   * Saved places (Home and Work are separate). Enforced when saving (POSTV6-DATA-01): a new
+   * place at the limit is refused with feedback, never written and then trimmed on reload.
+   */
   saved: 500,
   /** Same cap the app applies when recording a trip. */
   trips: 50,
@@ -214,7 +222,7 @@ function list<T>(v: unknown, item: (x: unknown) => T | null, max: number) {
 /** Read stored text. Never throws; see LoadStatus for what each outcome means. */
 export function parseGuestData(raw: string | null): LoadResult {
   if (raw === null || raw === "") return { data: emptyGuestData(), status: "empty", dropped: 0, canSave: true };
-  if (raw.length > GUEST_LIMITS.maxBytes)
+  if (raw.length > GUEST_LIMITS.maxTextLength)
     return { data: emptyGuestData(), status: "malformed", dropped: 1, canSave: true };
   let parsed: unknown;
   try {
@@ -286,6 +294,36 @@ export class GuestDeleteError extends Error {
   }
 }
 
+/**
+ * Saving or unsaving one place (POSTV6-DATA-01). A place already saved (same id) is removed,
+ * so a duplicate is never added. A new place when the list is full is refused ("full") and
+ * the list is returned unchanged: the caller tells the user instead of reporting success.
+ */
+export type SavedToggle = "added" | "removed" | "full";
+export function toggleSavedPlace<T extends { id: string }>(
+  list: readonly T[],
+  place: T,
+  limit: number = GUEST_LIMITS.saved,
+): { list: T[]; outcome: SavedToggle } {
+  if (list.some((p) => p.id === place.id))
+    return { list: list.filter((p) => p.id !== place.id), outcome: "removed" };
+  if (list.length >= limit) return { list: [...list], outcome: "full" };
+  return { list: [...list, place], outcome: "added" };
+}
+
+/** A write refused because reloading it would not give back the same data. */
+export class GuestCapacityError extends Error {
+  constructor(
+    readonly reason: "saved" | "size",
+    message = reason === "saved"
+      ? `More than ${GUEST_LIMITS.saved} saved places cannot be stored.`
+      : "Local data is too large to store.",
+  ) {
+    super(message);
+    this.name = "GuestCapacityError";
+  }
+}
+
 /** A save that was not written because a delete started after it was requested. */
 export const SAVE_SUPERSEDED = "superseded" as const;
 
@@ -321,11 +359,19 @@ export function createGuestStore(storage: StorageLike) {
       return result;
     },
 
-    /** Write the whole guest record, in order. Resolves "superseded" if a delete won. */
+    /**
+     * Write the whole guest record, in order. Resolves "superseded" if a delete won. Rejects
+     * with GuestCapacityError, writing nothing, when the record is over a limit that loading
+     * would enforce: what is stored is always what reloads (the previous copy stays as it was).
+     */
     save(data: GuestData): Promise<"saved" | typeof SAVE_SUPERSEDED> {
       const mine = epoch;
       if (deleting) return Promise.resolve(SAVE_SUPERSEDED);
+      if (data.saved.length > GUEST_LIMITS.saved)
+        return Promise.reject(new GuestCapacityError("saved"));
       const text = serialiseGuestData(data);
+      if (text.length > GUEST_LIMITS.maxTextLength)
+        return Promise.reject(new GuestCapacityError("size"));
       return enqueue(async () => {
         if (mine !== epoch || deleting) return SAVE_SUPERSEDED;
         await storage.setItem(GUEST_STORE_KEY, text);
