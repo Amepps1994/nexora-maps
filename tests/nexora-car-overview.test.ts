@@ -30,6 +30,13 @@ const route = (geometry: Coord[], id = "osrm-driving-0"): Route => ({
   distanceM: 1000,
   durationS: 200,
   steps: [],
+  source: "OSRM",
+  generatedAt: "2026-11-29T00:00:00Z",
+  demo: false,
+  reliability: null,
+  costGBP: null,
+  complexity: null,
+  feasible: true,
 });
 
 // Fixture A/B: same provider id, same point count, same endpoints, different middle.
