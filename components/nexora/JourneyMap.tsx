@@ -27,6 +27,7 @@ import {
 import { appIdentity } from "@/shared/nexora/app-identity";
 import {
   createMapBridge,
+  mapPageKey,
   packInstanceId,
   type MapCommand,
 } from "@/shared/nexora/map-bridge";
@@ -129,10 +130,16 @@ export default function JourneyMap({
   const vector = resolved.engine === "vector";
   const url = mapPageUrl(getApiBaseUrl(), resolved, attempt);
   // V5-MAP-01 residual: a re-downloaded region is a new pack object with a new shell, so it is
-  // a new page too (same regionId), not an update of the old one.
-  const mode = useOffline
-    ? `offline-${pack?.regionId}-${pack ? packInstanceId(pack) : 0}`
-    : `online-${resolved.view}-${resolved.engine}-${attempt}`;
+  // a new page too (same regionId), not an update of the old one. POSTV6-MAP-01: Retry is a new
+  // page for the offline pack as well, so the same pack's shell really reloads.
+  const mode = mapPageKey({
+    offline: useOffline,
+    regionId: pack?.regionId,
+    packId: pack ? packInstanceId(pack) : 0,
+    view: resolved.view,
+    engine: resolved.engine,
+    attempt,
+  });
   // A new map source starts fresh (adjusting state during render, not in an effect).
   const [seenMode, setSeenMode] = useState(mode);
   if (seenMode !== mode) {
