@@ -26,6 +26,9 @@ import {
   type BackState,
 } from "../components/nexora/screen-logic";
 import { APP_HOMEPAGE, appIdentity } from "../shared/nexora/app-identity";
+import { palette } from "../components/nexora/ui";
+import { DEMO_PLACES } from "../shared/nexora/fixtures";
+import type { Route, Step } from "../shared/nexora/domain";
 
 // ui.tsx and the lock-screen card are React Native modules; stub the native
 // pieces so their behaviour can be checked in Node.
@@ -96,9 +99,6 @@ vi.mock(
 );
 vi.mock("@expo/vector-icons", () => ({ Feather: () => null }));
 vi.mock("react-native-svg", () => ({ default: () => null, Path: () => null }));
-import { palette } from "../components/nexora/ui";
-import { DEMO_PLACES } from "../shared/nexora/fixtures";
-import type { Route, Step } from "../shared/nexora/domain";
 
 const idle: BackState = {
   panel: null,

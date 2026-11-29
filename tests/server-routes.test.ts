@@ -124,7 +124,7 @@ const json = (body: unknown): RequestInit => ({
 });
 
 describe("SEC-002: Manus account, session and storage routes are gone", () => {
-  const removed: Array<[string, string]> = [
+  const removed: [string, string][] = [
     ["GET", "/api/oauth/callback?code=x&state=y"],
     ["GET", "/api/oauth/mobile?code=x&state=y"],
     ["GET", "/api/auth/me"],
@@ -532,7 +532,7 @@ describe("SEC-007: bounded provider queues with deadlines", () => {
 });
 
 describe("QA-003: search error handling and key non-echo", () => {
-  const cases: Array<[string, ProviderHandler, number, RegExp]> = [
+  const cases: [string, ProviderHandler, number, RegExp][] = [
     ["upstream 429", () => new Response("{}", { status: 429 }), 503, /rate limit/i],
     ["upstream 500", () => new Response("oops", { status: 500 }), 503, /failed/i],
     ["upstream non-JSON 200", () => new Response("<html>", { status: 200 }), 502, /unexpected/i],

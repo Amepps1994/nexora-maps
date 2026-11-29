@@ -10,7 +10,6 @@ export class ReplyTooLargeError extends Error {
   }
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any -- provider JSON, validated by the caller
 export async function readJsonBounded(
   response: Pick<globalThis.Response, "headers" | "body" | "text">,
   maxBytes: number,

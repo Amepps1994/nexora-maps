@@ -28,6 +28,7 @@ import {
   type NearbyEntry,
   type PlaceCategory,
 } from "../../shared/nexora/places";
+import { asyncRoute } from "../_core/async-route";
 
 type Env = Record<string, string | undefined>;
 
@@ -290,7 +291,7 @@ export function registerPlacesRoutes(
     }
   }
 
-  app.get("/api/nexora/places", async (req, res) => {
+  app.get("/api/nexora/places", asyncRoute(async (req, res) => {
     const parsed = query.safeParse(req.query);
     const category = parsed.success ? parsed.data.category : undefined;
     if (!parsed.success || !isPlaceCategory(category)) {
@@ -390,5 +391,5 @@ export function registerPlacesRoutes(
         mine.waiters -= 1;
       }
     }
-  });
+  }));
 }

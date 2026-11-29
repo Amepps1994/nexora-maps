@@ -13,7 +13,7 @@
     "build": "esbuild server/_core/index.ts --platform=node --packages=external --bundle --format=esm --outdir=dist",
     "start": "NODE_ENV=production node dist/index.js",
     "check": "tsc --noEmit",
-    "lint": "expo lint",
+    "lint": "eslint --max-warnings 0 .",
     "format": "prettier --write .",
     "test": "vitest run",
     "android": "expo start --android",

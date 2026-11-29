@@ -36,7 +36,7 @@ const SOME_JWT =
   "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9." +
   "eyJvcGVuSWQiOiJ1c2VyLW93bmVyIiwicm9sZSI6ImFkbWluIiwiYXBwSWQiOiJ4IiwibmFtZSI6Ik8ifQ." +
   "c2lnbmF0dXJlLW5vdC12YWxpZA";
-const credentialVariants: Array<Record<string, string>> = [
+const credentialVariants: Record<string, string>[] = [
   {},
   { Authorization: `Bearer ${SOME_JWT}` },
   { Cookie: `app_session_id=${SOME_JWT}; __Host-manus_session_265420090014141=${SOME_JWT}` },
@@ -73,7 +73,7 @@ describe("SEC-ADMIN: admin surfaces deny every caller", () => {
 
 // ---- 2. no account, storage or data surface -----------------------------------------------
 describe("SEC-ADMIN / ACC-10: no account, storage or cross-account data surface", () => {
-  const probes: Array<[string, string]> = [
+  const probes: [string, string][] = [
     ["GET", "/api/nexora/export"],
     ["GET", "/api/nexora/account/export"],
     ["DELETE", "/api/nexora/account"],

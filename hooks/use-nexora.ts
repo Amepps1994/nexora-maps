@@ -147,6 +147,13 @@ const defaultPrefs: Preferences = {
   mapView: "2d",
 };
 export function useNexora() {
+  // V6-QA-01: React Compiler (app.config.ts experiments.reactCompiler) has always skipped this
+  // hook, because it uses patterns the compiler cannot prove safe: latest-value refs written
+  // during render, a mount effect that calls functions declared further down, and effects that
+  // set state in response to an external stream (GPS, offline index, the open panel). Opting
+  // out says so explicitly, so the runtime stays exactly as tested on devices. Each such line
+  // below carries its own reasoned eslint-disable; new code here should not add more.
+  "use no memo";
   const [prefs, setPrefs] = useState(defaultPrefs);
   const [saved, setSaved] = useState<Place[]>([]);
   const [trips, setTrips] = useState<Trip[]>([]);
@@ -314,7 +321,9 @@ export function useNexora() {
     // The client turns synchronous fetch throws (e.g. "Invalid URL" when the API base
     // URL is empty on native) into rejections, so neither can crash the app on launch.
     api.warmUp().catch(() => {});
-    loadCapabilities();
+    // loadCapabilities() never rejects: it catches inside and the search panel retries.
+    void loadCapabilities();
+    // eslint-disable-next-line react-hooks/immutability -- function declarations are hoisted; this mount effect runs after render, and moving it would reorder the launch effects
     locateOnLaunch();
     return () => cancelSearch();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -396,10 +405,12 @@ export function useNexora() {
   const livePosition = isLive ? live.position : undefined;
   useEffect(() => {
     if (livePosition && validateCoord(livePosition))
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- records a timestamped fix from the external GPS stream
       setLastFix({ coord: livePosition, at: Date.now(), accuracyM: live.accuracyM });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [livePosition?.[0], livePosition?.[1]]);
   const lastFixRef = useRef(lastFix);
+  // eslint-disable-next-line react-hooks/refs -- latest-value ref, read only by callbacks after commit ("use no memo" above)
   lastFixRef.current = lastFix;
   useSpokenGuidance({
     route,
@@ -435,6 +446,7 @@ export function useNexora() {
     if (progress < 1 || !active) return;
     stopLive();
     setState("arrived");
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the arrival transition: runs once when playback or live progress reaches the end, with stopLive and the trip record
     setEvent("");
     setGps(undefined);
     setCenter((c) => lastFixRef.current?.coord ?? c);
@@ -519,8 +531,8 @@ export function useNexora() {
   // Offline results on screen are dropped when their pack index changes (V6-OFF-01).
   useEffect(() => {
     if (offlineResultsEpoch !== null && offlineResultsEpoch !== offlineSearch.epoch)
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- the offline index (an external store) changed under results already on screen
       setSearchResults(null);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [offlineSearch.epoch, offlineResultsEpoch]);
   const results = searchResults || localResults;
   function openSearch(forField: typeof searchFor = "destination") {
@@ -528,7 +540,7 @@ export function useNexora() {
     cancelSearch();
     setBusy(false);
     // The server may have been asleep at launch: try again now the user wants search.
-    if (!capabilities) loadCapabilities();
+    if (!capabilities) void loadCapabilities();
     setSearchFor(forField);
     setQuery("");
     setSearchResults(null);
@@ -608,6 +620,7 @@ export function useNexora() {
     if (!online || active) return;
     if (!anchor) {
       highlightsCellRef.current = null;
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- same effect as the nearby request below: a lost anchor clears the list it fetched
       setHighlights(null);
       setNearby({ state: "no-location", at: null, area: "" });
       return;
@@ -643,6 +656,7 @@ export function useNexora() {
   // Closing or leaving the search sheet drops a pending nearby reply (V4-POI-07).
   useEffect(() => {
     if (panel !== "search") cancelNearby();
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- leaving the routes sheet drops its pending far-start prompt, together with cancelNearby()
     if (panel !== "routes") setFarStart(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [panel]);
@@ -875,7 +889,8 @@ export function useNexora() {
     const from = deviceOrigin(far.fix, "at start");
     setOrigin(from);
     setCenter(far.fix.coord);
-    calculate(false, mode, from);
+    // calculate() reports its own failures (setError) and never rejects.
+    void calculate(false, mode, from);
   }
   /** Start live guidance on the planned route although it starts elsewhere. */
   function startAnyway() {
@@ -962,8 +977,10 @@ export function useNexora() {
     }).catch(() => {});
   }
   const centerLabelRef = useRef(centerLabel);
+  // eslint-disable-next-line react-hooks/refs -- latest-value ref, read only by callbacks after commit ("use no memo" above)
   centerLabelRef.current = centerLabel;
   const latestRef = useRef({ origin, state });
+  // eslint-disable-next-line react-hooks/refs -- latest-value ref, read only by callbacks after commit ("use no memo" above)
   latestRef.current = { origin, state };
   /** Reflect the OS permission that already exists, without prompting. */
   function readLocationPermission() {
@@ -1324,6 +1341,7 @@ export function useNexora() {
   // Car displays + lock-screen card (lib/car). Publishes the navigation state these
   // surfaces render and handles their Stop / Mute buttons. Owned by the car thread.
   const carCommands = useRef({ end, active, toggleMute: () => setMuted((m) => !m) });
+  // eslint-disable-next-line react-hooks/refs -- latest-value ref, read only by callbacks after commit ("use no memo" above)
   carCommands.current = { end, active, toggleMute: () => setMuted((m) => !m) };
   useEffect(
     () =>
@@ -1354,6 +1372,7 @@ export function useNexora() {
   // On unmount (a render crash caught by the ErrorBoundary, or teardown) the trip
   // stops with this screen, so the car and lock-screen surfaces must stop too (BUG-014).
   const carPrefs = useRef({ muted, metric: prefs.metric });
+  // eslint-disable-next-line react-hooks/refs -- latest-value ref, read only by callbacks after commit ("use no memo" above)
   carPrefs.current = { muted, metric: prefs.metric };
   useEffect(
     () => () => publishCarGuidance(idleCarGuidance(carPrefs.current)),

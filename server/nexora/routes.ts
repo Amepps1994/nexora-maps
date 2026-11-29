@@ -31,6 +31,7 @@ import {
   checkAvoidances,
   parseAvoidanceConfig,
 } from "../../shared/nexora/itinerary";
+import { asyncRoute } from "../_core/async-route";
 
 const coord = z.tuple([
   z.number().min(-180).max(180),
@@ -98,7 +99,7 @@ const sleep = (ms: number, signal: AbortSignal) =>
  * call whose request is aborted leaves the queue without ever reaching the provider.
  */
 export class ProviderQueue {
-  private waiting: Array<{ go: () => void }> = [];
+  private waiting: { go: () => void }[] = [];
   private busy = false;
   private nextAt = 0;
   constructor(
@@ -469,7 +470,7 @@ export function registerNexoraRoutes(app: Express, options: NexoraRouteOptions =
     res.setHeader("Content-Security-Policy", map3dDocumentCsp());
     res.type("html").send(map3dDocument);
   });
-  app.post("/api/nexora/routes", async (req, res) => {
+  app.post("/api/nexora/routes", asyncRoute(async (req, res) => {
     const parsed = routeInput.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({
@@ -625,8 +626,8 @@ export function registerNexoraRoutes(app: Express, options: NexoraRouteOptions =
       );
     res.setHeader("Cache-Control", "no-store");
     res.json({ routes, notice: notes.join(" ") });
-  });
-  app.get("/api/nexora/search", async (req, res) => {
+  }));
+  app.get("/api/nexora/search", asyncRoute(async (req, res) => {
     const q = typeof req.query.q === "string" ? req.query.q.trim() : "";
     if (q.length < 3 || q.length > 150) {
       res.status(400).json({ error: "Enter 3–150 characters." });
@@ -727,7 +728,7 @@ export function registerNexoraRoutes(app: Express, options: NexoraRouteOptions =
     }));
     searchCache.set(cacheKey, results);
     res.json({ attribution: geocoder.attribution, results });
-  });
+  }));
   // Deny-by-default for the bare path and every sub-path, any method. There is no
   // authenticated admin service; tests/security-admin-account.test.ts pins this.
   app.all(["/api/nexora/admin", "/api/nexora/admin/*"], (_req, res) =>

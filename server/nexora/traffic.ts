@@ -9,6 +9,7 @@ import {
   TRAFFIC_POLICY,
   type TrafficSnapshot,
 } from "../../shared/nexora/traffic";
+import { asyncRoute } from "../_core/async-route";
 
 /**
  * Server-side ingestion of TfL road disruptions. The app never calls TfL directly and
@@ -141,7 +142,7 @@ export function registerTrafficRoutes(app: Express) {
     res.setHeader("Cache-Control", "no-store");
     res.json(trafficCapability());
   });
-  app.get("/api/nexora/traffic", async (_req, res) => {
+  app.get("/api/nexora/traffic", asyncRoute(async (_req, res) => {
     res.setHeader("Cache-Control", "no-store");
     if (!enabled()) {
       res.status(503).json({
@@ -175,5 +176,5 @@ export function registerTrafficRoutes(app: Express) {
           "TfL disruption feed is unavailable. No traffic data is shown and none has been substituted.",
       });
     }
-  });
+  }));
 }
