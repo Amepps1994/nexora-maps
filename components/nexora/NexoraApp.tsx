@@ -318,6 +318,7 @@ export default function NexoraApp() {
           preferOffline={offline.preferOffline}
           view={mapView}
           onViewNotice={n.setToast}
+          onCommandSent={n.mapCommandSent}
         />
       </View>
       {!n.active && n.state !== "arrived" && (

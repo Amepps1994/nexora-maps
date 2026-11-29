@@ -16,7 +16,31 @@ import {
 export const offlineDataDir = () =>
   path.resolve(process.env.NEXORA_OFFLINE_DIR || "server/nexora/offline-data");
 
-/** Hashes are cached per path + size + mtime, so a rebuilt pack is checked again. */
+/**
+ * V6-OFF-02: what identifies one version of a file on disk. Size + mtime alone is not
+ * enough: file timestamps come from a coarse clock on many systems (a few ms, 2 s on
+ * FAT), so a same-size rewrite in the same tick keeps the same size and mtime and the
+ * old hash would be served for the new bytes. The inode, device and ctime (which no
+ * caller can set back) catch replacement by rename and utimes; the "racy" rule below
+ * catches an in-place rewrite within one clock tick.
+ */
+export type FileIdentity = {
+  size: number;
+  mtimeMs: number;
+  ctimeMs?: number;
+  ino?: number | bigint;
+  dev?: number | bigint;
+};
+const identityKey = (st: FileIdentity) =>
+  `${st.dev ?? ""}:${st.ino ?? ""}:${st.size}:${st.mtimeMs}:${st.ctimeMs ?? ""}`;
+/**
+ * A hash is only cached for a file whose timestamps are this much older than when the
+ * hash started (as git does for "racily clean" index entries): a newer file could still
+ * be rewritten without its stat changing, so it is hashed again on the next request.
+ * Packs on a server are written once and read for days, so in practice they are cached.
+ */
+export const RACY_WINDOW_MS = 3000;
+
 const hashCache = new Map<string, { key: string; sha256: string }>();
 /** V5-OFF-02: one hash in flight per path + version; concurrent requests share it. */
 const hashInFlight = new Map<string, Promise<string>>();
@@ -32,16 +56,20 @@ function hashStream(p: string) {
   });
 }
 
-export function sha256File(p: string, size: number, mtimeMs: number) {
-  const key = `${size}:${mtimeMs}`;
+export function sha256File(p: string, st: FileIdentity, now = Date.now()) {
+  const key = identityKey(st);
   const hit = hashCache.get(p);
   if (hit?.key === key) return Promise.resolve(hit.sha256);
   const flightKey = `${p}\0${key}`;
   const pending = hashInFlight.get(flightKey);
   if (pending) return pending;
+  const newest = Math.max(st.mtimeMs, st.ctimeMs ?? st.mtimeMs);
+  const cacheable = newest < now - RACY_WINDOW_MS;
   const job = hashStream(p)
     .then((sha256) => {
-      hashCache.set(p, { key, sha256 });
+      if (cacheable) hashCache.set(p, { key, sha256 });
+      // Never leave an older version's hash behind for a racy file.
+      else if (hashCache.get(p)?.key !== key) hashCache.delete(p);
       return sha256;
     })
     .finally(() => hashInFlight.delete(flightKey));
@@ -62,7 +90,7 @@ async function readManifest(id: string): Promise<PackManifest | null> {
       if (!meta) return null;
       const p = path.join(offlineDataDir(), id, name);
       const st = await stat(p);
-      if (st.size !== meta.bytes || (await sha256File(p, st.size, st.mtimeMs)) !== meta.sha256)
+      if (st.size !== meta.bytes || (await sha256File(p, st)) !== meta.sha256)
         return null;
     }
     return manifest;

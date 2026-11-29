@@ -67,6 +67,7 @@ function load(html: string, opts: { native?: boolean; framed?: boolean } = {}) {
   const script = html.match(/<script>([\s\S]*?)<\/script><\/body>/)![1];
   const tooltips: unknown[] = [];
   const updates: unknown[] = [];
+  const zooms: string[] = [];
   const posted: { message: any; target: string }[] = [];
   const nativePosted: string[] = [];
   const windowListeners: Record<string, ((e: any) => void)[]> = {};
@@ -90,8 +91,8 @@ function load(html: string, opts: { native?: boolean; framed?: boolean } = {}) {
     setView: () => map,
     fitBounds: () => map,
     removeLayer: () => map,
-    zoomIn: () => map,
-    zoomOut: () => map,
+    zoomIn: () => (zooms.push("in"), map),
+    zoomOut: () => (zooms.push("out"), map),
     invalidateSize: () => map,
     project: () => ({ add: () => ({}) }),
     unproject: () => [0, 0],
@@ -180,6 +181,7 @@ function load(html: string, opts: { native?: boolean; framed?: boolean } = {}) {
     parent,
     tooltips,
     updates,
+    zooms,
     posted,
     nativePosted,
     dispatch,
@@ -239,6 +241,25 @@ describe("map document messaging (SEC-006)", () => {
     expect(tip).toBeInstanceOf(FakeElement);
     expect(tip.textContent).toBe(name);
     expect(tip.html).toBeNull();
+  });
+
+  it("V6-MAP-02: runs each command id once; repeated identical taps have new ids", () => {
+    const h = load(buildMapDocument([APP]));
+    update(h, { command: "zoomIn", commandId: 1 });
+    update(h, { command: "zoomIn", commandId: 1, gps: [-0.1, 51.5] });
+    update(h, { command: "zoomIn", commandId: 1, dark: true });
+    expect(h.zooms).toEqual(["in"]);
+    update(h, { command: "zoomIn", commandId: 2 });
+    update(h, { command: "zoomOut", commandId: 3 });
+    update(h, { gps: [-0.1, 51.5] });
+    expect(h.zooms).toEqual(["in", "in", "out"]);
+  });
+
+  it("V6-MAP-02: an update without commandId (app before V6, old offline shell host) still zooms", () => {
+    const h = load(buildMapDocument([APP]));
+    update(h, { command: "zoomOut" });
+    update(h, { command: "bogus", commandId: 9 });
+    expect(h.zooms).toEqual(["out"]);
   });
 
   it("keeps hostile origin strings from closing the inline script", () => {

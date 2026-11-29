@@ -444,3 +444,150 @@ describe("U-turns and bends on 'continue' are spoken (BUG-004)", () => {
   it("speaks the departure as a compass direction, not the depart modifier (BUG-012)", () =>
     expect(prompts[0]).toBe("Head east on Pancras Road"));
 });
+
+describe("forward jumps are bounded by elapsed time, speed and accuracy (GEO-001)", () => {
+  const T0 = 1_800_000_000_000;
+  const fixAt = (coord: Coord, s: number, speedMps: number | null = 10, accuracyM = 10): GuidanceFix => ({
+    coord,
+    accuracyM,
+    speedMps,
+    timestamp: T0 + s * 1000,
+  });
+  const run = (index: RouteIndex, fixes: GuidanceFix[], mode: GuidanceMode = "driving") => {
+    let state = initialTracker();
+    const states: TrackerState[] = [];
+    for (const f of fixes) states.push((state = trackFix(index, state, f, mode)));
+    return states;
+  };
+  const step = (type: string, distanceM: number, coordinate: Coord): Route["steps"][number] => ({
+    instruction: type === "arrive" ? "Arrive at your destination" : type === "waypoint" ? "You have reached your stop" : "Head east",
+    distanceM,
+    durationS: 0,
+    coordinate,
+    type,
+  });
+  const straight = indexRoute(offsetRoute([[0, 0], [5000, 0]]));
+
+  it("does not jump to a later pass 3.6 km ahead one second later (audit reproduction)", () => {
+    const g: Coord[] = [[0, 51.5], [0.01, 51.5], [0.01, 51.51], [0, 51.51], [0, 51.50005], [0.01, 51.50005]];
+    const index = indexRoute({ ...offsetRoute([[0, 0], [1, 0]]), geometry: g });
+    const [first, second] = run(index, [
+      fixAt([0.0001, 51.5], 0, 2),
+      fixAt([0.0001, 51.50005], 1, 2),
+    ]);
+    expect(first.alongM).toBeCloseTo(6.9, 0);
+    expect(second.status).toBe("on-route");
+    expect(second.alongM).toBeLessThan(20);
+  });
+
+  it("missing speed still bounds the jump (mode ceiling applies)", () => {
+    const g: Coord[] = [[0, 51.5], [0.01, 51.5], [0.01, 51.51], [0, 51.51], [0, 51.50005], [0.01, 51.50005]];
+    const index = indexRoute({ ...offsetRoute([[0, 0], [1, 0]]), geometry: g });
+    const states = run(index, [fixAt([0.0001, 51.5], 0, null), fixAt([0.0001, 51.50005], 1, null)]);
+    expect(states[1].alongM).toBeLessThan(20);
+    const { state } = drive(straight, mockTrace(straight, { speed: 15, noiseM: 5, accuracyM: 10 }).map((f) => ({ ...f, speedMps: null })));
+    expect(state.status).toBe("arrived");
+  });
+
+  describe("out-and-back on the same road with a stop at the far end", () => {
+    // East 1000 m to a stop, then back west along the same road, ending 15 m north of home.
+    const index = indexRoute(
+      offsetRoute(
+        [[0, 0], [1000, 0], [0, 15]],
+        [step("depart", 1000, [0, 0]), step("waypoint", 1000, [0, 0]), step("arrive", 0, [0, 0])],
+      ),
+    );
+    it("stays on the outbound pass, never skips the stop and never arrives early", () => {
+      const outbound = drive(index, mockTrace(index, { speed: 12, noiseM: 6, accuracyM: 12, to: 900 }));
+      expect(outbound.states.every((s) => s.status === "on-route")).toBe(true);
+      expect(outbound.state.alongM).toBeLessThan(960);
+      expect(stopsPassed(index, Math.max(...outbound.states.map((s) => s.alongM)))).toBe(0);
+    });
+    it("completes the return pass, counting the stop and arriving at the end", () => {
+      const full = drive(index, mockTrace(index, { speed: 12, noiseM: 6, accuracyM: 12 }));
+      expect(full.state.status).toBe("arrived");
+      // Arrival happens only at the end of the return pass, not at the start.
+      expect(full.states.findIndex((s) => s.status === "arrived")).toBeGreaterThan(full.states.length - 5);
+      const lastOnRoute = full.states.filter((s) => s.status === "on-route").at(-1)!;
+      expect(lastOnRoute.alongM).toBeGreaterThan(1900);
+      expect(stopsPassed(index, lastOnRoute.alongM)).toBe(1);
+    });
+  });
+
+  it("does not hop onto a parallel return road that is closer to a biased fix", () => {
+    // Out east on one road, back west on a parallel road 30 m north.
+    const index = indexRoute(offsetRoute([[0, 0], [1200, 0], [1200, 30], [0, 30]]));
+    const fixes = mockTrace(index, { speed: 12, noiseM: 0, accuracyM: 20, to: 1000 }).map((f) => ({
+      ...f,
+      coord: pointAt(index, (f.timestamp - 1_800_000_000_000) / 1000 * 12 - 12, -17),
+    }));
+    const states = run(index, fixes);
+    expect(states.every((s) => s.status === "on-route")).toBe(true);
+    expect(Math.max(...states.map((s) => s.alongM))).toBeLessThan(1100);
+  });
+
+  describe("figure-of-eight crossing itself", () => {
+    // The first and third legs cross at (200, 200); a stop sits at the far corner.
+    const pts: [number, number][] = [[0, 0], [400, 400], [400, 0], [0, 400], [0, 0]];
+    const route = offsetRoute(pts, [
+      step("depart", 966, [0, 0]),
+      step("waypoint", 966, [0, 0]),
+      step("arrive", 0, [0, 0]),
+    ]);
+    const index = indexRoute(route);
+    it("matches the first pass at the crossing and progresses smoothly", () => {
+      const { states, state } = drive(index, mockTrace(index, { speed: 10, noiseM: 5, accuracyM: 10 }));
+      for (let i = 1; i < states.length; i++)
+        expect(states[i].alongM - states[i - 1].alongM).toBeLessThan(150);
+      const atCrossing = states[Math.round(283 / 10)];
+      expect(atCrossing.alongM).toBeLessThan(400);
+      expect(stopsPassed(index, atCrossing.alongM)).toBe(0);
+      expect(state.status).toBe("arrived");
+    });
+  });
+
+  it("recovers after a tunnel: a long gap allows reacquiring far ahead", () => {
+    let state = run(straight, mockTrace(straight, { speed: 20, noiseM: 3, accuracyM: 10, to: 1000 })).at(-1)!;
+    const lastT = state.lastFix!.timestamp;
+    state = checkStale(state, lastT + 30_000);
+    expect(state.status).toBe("weak-signal");
+    // 60 s underground at 20 m/s: reappears 1200 m further on.
+    state = trackFix(straight, state, { coord: pointAt(straight, 2200), accuracyM: 15, speedMps: 20, timestamp: lastT + 60_000 }, "driving");
+    expect(state.status).toBe("on-route");
+    expect(state.alongM).toBeGreaterThan(2150);
+  });
+
+  it("treats an implausible jump as off-route and confirms it for a reroute", () => {
+    let state = run(straight, mockTrace(straight, { speed: 10, noiseM: 0, accuracyM: 10, to: 500 })).at(-1)!;
+    const t = state.lastFix!.timestamp;
+    for (let i = 1; i <= GUIDANCE_POLICY.stableSamples; i++)
+      state = trackFix(straight, state, { coord: pointAt(straight, 4000 + i * 10), accuracyM: 10, speedMps: 10, timestamp: t + i * 1000 }, "driving");
+    expect(state.status).toBe("off-route");
+    expect(state.alongM).toBeLessThan(600);
+    expect(state.offRouteConfirmed).toBe(true);
+  });
+
+  it("a reroute starts a fresh tracker that acquires without a bound", () => {
+    const s = trackFix(straight, initialTracker(), { coord: pointAt(straight, 3000), accuracyM: 10, speedMps: 10, timestamp: T0 }, "driving");
+    expect(s.status).toBe("on-route");
+    expect(s.alongM).toBeCloseTo(3000, -1);
+    expect(s.matchedAt).toBe(T0);
+  });
+
+  it("does not cap legitimate high speed, reported or derived", () => {
+    const fast = mockTrace(straight, { speed: 70, noiseM: 3, accuracyM: 10 });
+    expect(drive(straight, fast).state.status).toBe("arrived");
+    const derived = drive(straight, fast.map((f) => ({ ...f, speedMps: null })));
+    expect(derived.states.slice(0, -2).every((s) => s.status === "on-route")).toBe(true);
+    expect(derived.state.status).toBe("arrived");
+  });
+
+  it("keeps the bound while stationary and does not arrive on a later pass", () => {
+    // Round trip: a fix at home 1 s after starting must not jump to the end.
+    const loop = indexRoute(offsetRoute([[0, 0], [600, 0], [600, 400], [0, 400], [0, 5]]));
+    const home = loop.route.geometry[0];
+    const states = run(loop, [fixAt(home, 0, 0, 12), fixAt(loop.route.geometry.at(-1)!, 1, 0, 12), fixAt(home, 2, 0, 12)]);
+    expect(states.every((s) => s.status === "on-route")).toBe(true);
+    expect(Math.max(...states.map((s) => s.alongM))).toBeLessThan(100);
+  });
+});
