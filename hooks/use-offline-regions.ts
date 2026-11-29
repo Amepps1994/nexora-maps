@@ -347,7 +347,7 @@ export const getOfflineState = () => state;
 export function useOfflineRegions() {
   const s = useSyncExternalStore(subscribe, () => state);
   useEffect(() => {
-    start();
+    start().catch((e) => console.warn("[NEXORA offline] could not start", e));
   }, []);
   return {
     ...s,

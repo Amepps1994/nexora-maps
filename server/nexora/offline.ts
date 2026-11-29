@@ -11,6 +11,7 @@ import {
   packManifestSchema,
   type PackManifest,
 } from "../../shared/nexora/offline";
+import { asyncRoute } from "../_core/async-route";
 
 /** Where scripts/offline-region.mjs writes packs: <dir>/<region>/{manifest.json,tiles.pmtiles,search.json}. */
 export const offlineDataDir = () =>
@@ -101,7 +102,7 @@ async function readManifest(id: string): Promise<PackManifest | null> {
 }
 
 export function registerOfflineRoutes(app: Express) {
-  app.get("/api/nexora/offline/regions", async (_req, res) => {
+  app.get("/api/nexora/offline/regions", asyncRoute(async (_req, res) => {
     const manifests = await Promise.all(OFFLINE_REGIONS.map((r) => readManifest(r.id)));
     res.setHeader("Cache-Control", "no-store");
     res.json({
@@ -119,8 +120,8 @@ export function registerOfflineRoutes(app: Express) {
       }),
       shellAssets: OFFLINE_SHELL_ASSETS,
     });
-  });
-  app.get("/api/nexora/offline/regions/:id/:file", async (req, res) => {
+  }));
+  app.get("/api/nexora/offline/regions/:id/:file", asyncRoute(async (req, res) => {
     const id = offlineRegionId.safeParse(req.params.id);
     const file = String(req.params.file);
     const allowed = [...OFFLINE_PACK_FILES, "manifest.json"] as string[];
@@ -160,5 +161,5 @@ export function registerOfflineRoutes(app: Express) {
           : "application/json",
       },
     });
-  });
+  }));
 }

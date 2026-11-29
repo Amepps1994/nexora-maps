@@ -33,6 +33,8 @@ import {
   type OfflineIndexEntry,
 } from "../shared/nexora/offline";
 import type { Coord } from "../shared/nexora/domain";
+import { mapDocument } from "../server/nexora/map-document";
+import * as pack from "../scripts/offline-region.mjs";
 
 // expo-file-system's File/Directory over a real temp folder, so lib/offline-pack.ts runs
 // unchanged in node. Only the members offline-pack.ts uses are implemented.
@@ -230,8 +232,6 @@ vi.mock("expo-file-system", async () => {
     },
   };
 });
-import { mapDocument } from "../server/nexora/map-document";
-import * as pack from "../scripts/offline-region.mjs";
 
 const index = {
   region: "london",

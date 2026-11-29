@@ -54,7 +54,8 @@ function safeIndex(route: Route | undefined): RouteIndex | null {
 /** Speak a prompt, cutting off anything still being read so prompts are never queued late. */
 export function say(text: string) {
   try {
-    Speech.stop();
+    // stop() is asynchronous: a rejection is caught here, not by the try block.
+    Speech.stop().catch(() => {});
     Speech.speak(text, { language: "en-GB", rate: 1 });
   } catch {
     // Voice is an enhancement; the banner still shows the instruction.

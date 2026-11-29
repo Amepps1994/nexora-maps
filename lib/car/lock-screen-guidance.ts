@@ -43,7 +43,11 @@ async function ensureChannel(): Promise<void> {
   await Notifications.setNotificationChannelAsync(GUIDANCE_CHANNEL_ID, {
     name: "Navigation guidance",
     description: "Next turn and arrival time while NEXORA guidance runs",
+    // TypeScript checks these members (pnpm check); eslint-plugin-import cannot follow
+    // expo-notifications' `export *` re-exports, so it reports them as missing.
+    // eslint-disable-next-line import/namespace -- false positive, see above
     importance: Notifications.AndroidImportance.LOW,
+    // eslint-disable-next-line import/namespace -- false positive, see above
     lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
     sound: null,
     vibrationPattern: null,
