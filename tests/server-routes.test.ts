@@ -13,6 +13,11 @@ import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import { createApp } from "../server/_core/app";
 import type { NexoraRouteOptions } from "../server/nexora/routes";
+import {
+  API_CONTRACT_VERSION,
+  backendBuild,
+  serverUserAgent,
+} from "../server/nexora/server-identity";
 
 // Both captured fixtures keep the real provider payload under `body`.
 const fixtureBody = (name: string) =>
@@ -34,6 +39,8 @@ let server: Server;
 let base = "";
 const realFetch = globalThis.fetch;
 const upstream: string[] = [];
+/** User-Agent header of every upstream call, by host (V6-CAP-01). */
+const upstreamAgents: { host: string; ua: string | null }[] = [];
 const servers: Server[] = [];
 
 /**
@@ -80,6 +87,10 @@ beforeAll(async () => {
     const url = String(input instanceof Request ? input.url : input);
     if (url.startsWith("http://127.0.0.1:")) return realFetch(input, init);
     upstream.push(url);
+    upstreamAgents.push({
+      host: new URL(url).hostname,
+      ua: new Headers(init?.headers).get("user-agent"),
+    });
     return provider(url, init);
   });
   vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -162,6 +173,34 @@ describe("SEC-002: the NEXORA routes the app uses still answer", () => {
     expect(caps.search.configured).toBe(true);
     expect(caps.search.provider).toBe("LocationIQ");
     expect(caps.routing.modes).toEqual(["driving", "walking", "cycling"]);
+  });
+
+  it("V6-CAP-01: capabilities name the API contract, backend build and real map stack", async () => {
+    const caps = await (await call("/api/nexora/capabilities")).json();
+    expect(caps.version).toBeUndefined();
+    expect(caps.api).toEqual({ contract: API_CONTRACT_VERSION, build: backendBuild() });
+    expect(caps.map).toMatch(/^MapLibre GL JS 5\.24\.1 with OpenFreeMap vector tiles/);
+    expect(caps.map).not.toMatch(/OSM interactive raster/);
+    expect(caps.mapRenderers.primary.dataOrigin).toBe("https://tiles.openfreemap.org");
+    expect(caps.mapRenderers.fallback.renderer).toBe("Leaflet 1.9.4");
+    // No secrets or provider keys in the self-description.
+    expect(JSON.stringify(caps)).not.toMatch(/key=|Bearer|NEXORA_GEOCODER_KEY|app_key/i);
+  });
+
+  it("V6-CAP-01: every upstream call names this backend, not app version 0.1/1.2", async () => {
+    upstreamAgents.length = 0;
+    await call("/api/nexora/search?q=british%20museum");
+    await call(
+      "/api/nexora/routes",
+      json({ origin: [-0.124, 51.5308], destination: [-0.0994, 51.5076], mode: "walking" }),
+    );
+    const hosts = new Set(upstreamAgents.map((a) => a.host));
+    expect(hosts.has("routing.openstreetmap.de")).toBe(true);
+    expect(hosts.has("us1.locationiq.com") || [...hosts].some((h) => h.endsWith("locationiq.com"))).toBe(true);
+    for (const { host, ua } of upstreamAgents) {
+      expect(ua, host).toBe(serverUserAgent());
+      expect(ua, host).not.toMatch(/NEXORA-Maps\/(0\.1|1\.2)\b/);
+    }
   });
 
   it("GET /api/nexora/map → 200 HTML", async () => {

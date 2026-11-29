@@ -60,6 +60,8 @@ type Camera = {
   bounds: [number, number, number, number];
   moving: boolean;
   layers: string[];
+  /** Zoom commands this page has run (V6-MAP-02). */
+  commandsRun: number;
 };
 
 /** OpenMapTiles-shaped style: one vector source (so buildings get added) and no labels. */
@@ -249,6 +251,55 @@ describe.skipIf(!executablePath)("MapLibre map page in Chromium", () => {
     await update(page, { route: route2 });
     cam = await settled(page);
     expect(contains(cam.bounds, route2)).toBe(true);
+    await page.close();
+  }, 30000);
+
+  it("V6-MAP-02 reproduction: a host that keeps the command in every update zooms on each one", async () => {
+    // Before V6 the hook left `command: "zoomIn"` in MapData, so a GPS fix or traffic refresh
+    // after one tap zoomed again. Pages keep this legacy behaviour for commands without an id.
+    const page = await openMap();
+    await waitForMessage(page, "ready");
+    await update(page, { route: FAR });
+    const start = (await settled(page)).zoom;
+    // Settled between updates: a zoom started while another animates replaces it.
+    for (const gps of [[-0.01, 51.47], [-0.009, 51.471], [-0.008, 51.472]]) {
+      await update(page, { route: FAR, gps, command: "zoomIn" });
+      await settled(page);
+    }
+    const cam = await settled(page);
+    expect(cam.commandsRun).toBe(3);
+    expect(cam.zoom).toBeCloseTo(start + 3, 1);
+    await page.close();
+  }, 30000);
+
+  it("V6-MAP-02: a command id runs once across updates and a theme change; a new tap runs again", async () => {
+    const page = await openMap();
+    await waitForMessage(page, "ready");
+    await update(page, { route: FAR });
+    const start = (await settled(page)).zoom;
+    const tap1 = { command: "zoomIn", commandId: 1 };
+    await update(page, { route: FAR, ...tap1 });
+    await settled(page);
+    // The same update delivered again, then unrelated updates (GPS, traffic) that still carry it.
+    await update(page, { route: FAR, ...tap1 });
+    await update(page, { route: FAR, gps: [-0.01, 51.47], ...tap1 });
+    await update(page, { route: FAR, traffic: [], ...tap1 });
+    let cam = await settled(page);
+    expect(cam.commandsRun).toBe(1);
+    expect(cam.zoom).toBeCloseTo(start + 1, 1);
+    // A theme change reloads the style and re-renders the last update, command included.
+    await update(page, { route: FAR, dark: true, ...tap1 });
+    await page.waitForFunction(() => (window as unknown as { nexoraCamera: () => Camera }).nexoraCamera().ready);
+    cam = await settled(page);
+    expect(cam.commandsRun).toBe(1);
+    // Two fresh identical taps are two commands.
+    for (const [command, commandId] of [["zoomIn", 2], ["zoomIn", 3], ["zoomOut", 4]] as const) {
+      await update(page, { route: FAR, dark: true, command, commandId });
+      await settled(page);
+    }
+    cam = await settled(page);
+    expect(cam.commandsRun).toBe(4);
+    expect(cam.zoom).toBeCloseTo(start + 2, 1);
     await page.close();
   }, 30000);
 

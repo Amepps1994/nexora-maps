@@ -10,6 +10,7 @@
  */
 import type { Express } from "express";
 import { z } from "zod";
+import { serverUserAgent } from "./server-identity";
 import { SearchCache, resolveGeocoder, sharedProviderBudget } from "./geocoder";
 import { ProviderQueue, QueueFullError, RateLimiter } from "./routes";
 import {
@@ -65,8 +66,6 @@ export type PlacesOptions = {
   env?: Env;
 };
 
-const PLACES_USER_AGENT =
-  "NEXORA-Maps/1.2 (private non-commercial development preview)";
 
 /**
  * Overpass is a volunteer service and is sometimes overloaded for minutes at a time (502s and
@@ -211,7 +210,7 @@ export function registerPlacesRoutes(
             headers: {
               "Content-Type": "application/x-www-form-urlencoded",
               Accept: "application/json",
-              "User-Agent": PLACES_USER_AGENT,
+              "User-Agent": serverUserAgent(),
             },
             body: `data=${encodeURIComponent(body)}`,
           });
@@ -243,7 +242,7 @@ export function registerPlacesRoutes(
       try {
         r = await fetch(buildNearbyRequest(fallback, category, cell), {
           signal,
-          headers: { Accept: "application/json", "User-Agent": PLACES_USER_AGENT },
+          headers: { Accept: "application/json", "User-Agent": serverUserAgent() },
         });
       } finally {
         // Sent (or possibly sent): counted, whatever the outcome.

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Platform,
@@ -25,6 +25,11 @@ import {
   type VectorUnavailable,
 } from "@/shared/nexora/map-view";
 import { appIdentity } from "@/shared/nexora/app-identity";
+import {
+  createMapBridge,
+  packInstanceId,
+  type MapCommand,
+} from "@/shared/nexora/map-bridge";
 
 /** V5-UX-02 / GEO-003: names this release and a contact page on every map and tile request. */
 const MAP_USER_AGENT = appIdentity(Constants.expoConfig).userAgent;
@@ -50,7 +55,11 @@ export type MapData = {
   gps?: Coord;
   center?: Coord;
   zoom?: number;
-  command?: string;
+  /**
+   * V6-MAP-02: a one-time map command (a zoom tap). JourneyMap sends it to the current page once,
+   * then calls `onCommandSent` so the owner clears it; it is never resent to a later page.
+   */
+  command?: MapCommand | null;
   /** MAP-3D: guidance is running, so the 3D camera follows the position. */
   follow?: boolean;
   /** Direction of travel in degrees from north; the 3D camera turns with it. */
@@ -76,6 +85,7 @@ export default function JourneyMap({
   preferOffline,
   view = "2d",
   onViewNotice,
+  onCommandSent,
 }: {
   data: MapData;
   onPin: (c: Coord) => void;
@@ -88,6 +98,8 @@ export default function JourneyMap({
   view?: MapView;
   /** Says why a chosen 3D view is showing as 2D. */
   onViewNotice?: (message: string) => void;
+  /** V6-MAP-02: the command with this id reached a page; the owner should clear it. */
+  onCommandSent?: (id: number) => void;
 }) {
   const web = useRef<HTMLIFrameElement>(null);
   const native = useRef<WebViewHandle>(null);
@@ -116,8 +128,10 @@ export default function JourneyMap({
   });
   const vector = resolved.engine === "vector";
   const url = mapPageUrl(getApiBaseUrl(), resolved, attempt);
+  // V5-MAP-01 residual: a re-downloaded region is a new pack object with a new shell, so it is
+  // a new page too (same regionId), not an update of the old one.
   const mode = useOffline
-    ? `offline-${pack?.regionId}`
+    ? `offline-${pack?.regionId}-${pack ? packInstanceId(pack) : 0}`
     : `online-${resolved.view}-${resolved.engine}-${attempt}`;
   // A new map source starts fresh (adjusting state during render, not in an effect).
   const [seenMode, setSeenMode] = useState(mode);
@@ -199,29 +213,28 @@ export default function JourneyMap({
   useEffect(() => {
     latest.current = { onPin, onPlace, onNetwork };
   }, [onPin, onPlace, onNetwork]);
-  function handle(message: any) {
+  // V5-MAP-01 residual / V6-MAP-02: page identity and sent commands, for this map's whole life.
+  // The layout effect makes the new page current in the same commit that shows it, before any
+  // task can deliver a late message from the old one; those are then dropped.
+  const [bridge] = useState(createMapBridge);
+  useLayoutEffect(() => {
+    bridge.setPage(mode);
+  }, [bridge, mode]);
+  function handle(raw: unknown, pageMode: string) {
+    const message = bridge.accept(raw, pageMode);
+    if (!message) return;
     if (message.type === "ready") {
       clearReload();
       setReady(true);
       setFailed(false);
       setWaiting(false);
     }
-    if (message.type === "no3d")
-      setVectorUnavailable(message.reason === "webgl" ? "webgl" : "load");
-    if (message.type === "pin" && Array.isArray(message.coordinate))
-      latest.current.onPin(message.coordinate);
-    if (message.type === "place" && typeof message.id === "string")
-      latest.current.onPlace(message.id);
-    if (message.type === "network")
-      latest.current.onNetwork(Boolean(message.online));
-    if (
-      message.type === "bytes" &&
-      Number.isInteger(message.id) &&
-      Number.isInteger(message.offset) &&
-      Number.isInteger(message.length) &&
-      message.length > 0 &&
-      message.length <= 16 * 1024 * 1024
-    ) {
+    if (message.type === "no3d") setVectorUnavailable(message.reason);
+    // Pins are finite, in-range [lng, lat] pairs (parseMapMessage).
+    if (message.type === "pin") latest.current.onPin(message.coordinate);
+    if (message.type === "place") latest.current.onPlace(message.id);
+    if (message.type === "network") latest.current.onNetwork(message.online);
+    if (message.type === "bytes") {
       let reply: string;
       try {
         const b64 = packRef.current?.read(message.offset, message.length);
@@ -249,23 +262,32 @@ export default function JourneyMap({
         !event.data?.nexora
       )
         return;
-      handleRef.current(event.data);
+      // The iframe is keyed by mode, so its contentWindow belongs to the current page.
+      handleRef.current(event.data, bridge.currentPage);
     };
     window.addEventListener("message", receive);
     return () => window.removeEventListener("message", receive);
-  }, [origin]);
+  }, [origin, bridge]);
+  // V6-MAP-02: the bridge sends each command once across page changes, so Retry, a 2D/3D
+  // switch or the offline fallback never replays a command already sent.
+  const commandSentRef = useRef(onCommandSent);
+  useEffect(() => {
+    commandSentRef.current = onCommandSent;
+  }, [onCommandSent]);
   useEffect(() => {
     if (!ready) return;
+    const { payload, sent } = bridge.update(data);
     if (Platform.OS === "web")
       web.current?.contentWindow?.postMessage(
-        { nexoraMap: true, data },
+        { nexoraMap: true, data: payload },
         origin,
       );
     else
       native.current?.injectJavaScript(
-        `window.nexoraUpdate(${JSON.stringify(data)});true;`,
+        `window.nexoraUpdate(${JSON.stringify(payload)});true;`,
       );
-  }, [data, ready, origin]);
+    if (sent !== null) commandSentRef.current?.(sent);
+  }, [data, ready, origin, bridge]);
   const frame =
     Platform.OS === "web" ? (
       React.createElement("iframe", {
@@ -293,7 +315,8 @@ export default function JourneyMap({
         javaScriptEnabled
         onMessage={(e) => {
           try {
-            handle(JSON.parse(e.nativeEvent.data));
+            // This WebView is keyed by mode, so `mode` here is the page that sent it.
+            handleRef.current(JSON.parse(e.nativeEvent.data), mode);
           } catch {
             /* ignore invalid bridge payload */
           }
