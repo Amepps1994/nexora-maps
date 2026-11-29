@@ -25,6 +25,7 @@ import {
   type CarGuidanceSnapshot,
 } from "@/shared/nexora/car-guidance";
 import { subscribeCarGuidance } from "./guidance-bus";
+import { createLockCardController } from "./lock-screen-card";
 import {
   backgroundCardContent,
   mayAskNotifications,
@@ -36,8 +37,6 @@ const NOTIFICATION_ID = "nexora-guidance-card";
 
 let started = false;
 let permission: "unknown" | "granted" | "denied" = "unknown";
-let shown = false;
-let lastKey = "";
 
 async function ensureChannel(): Promise<void> {
   if (Platform.OS !== "android") return;
@@ -92,25 +91,14 @@ export async function requestGuidanceNotifications(
   return ensurePermission(true);
 }
 
-async function clear(): Promise<void> {
-  if (!shown) return;
-  shown = false;
-  lastKey = "";
-  try {
-    await Notifications.dismissNotificationAsync(NOTIFICATION_ID);
-  } catch {
-    // already gone
-  }
-}
-
-async function show(s: CarGuidanceSnapshot): Promise<void> {
-  const { title, body } = backgroundCardContent(s, lockScreenContent(s));
-  const key = `${title}|${body}`;
-  if (shown && key === lastKey) return;
-  if (!(await ensurePermission(false))) return;
-  lastKey = key;
-  shown = true;
-  try {
+/**
+ * V6-NOTIF-01: show/dismiss go through one serial controller with a generation check after
+ * every await (lib/car/lock-screen-card.ts), so ending guidance while the permission read or
+ * the schedule call is still pending can no longer leave a stale card behind.
+ */
+const card = createLockCardController({
+  mayShow: () => ensurePermission(false),
+  schedule: async ({ title, body }) => {
     await Notifications.scheduleNotificationAsync({
       identifier: NOTIFICATION_ID,
       content: {
@@ -125,9 +113,15 @@ async function show(s: CarGuidanceSnapshot): Promise<void> {
       trigger:
         Platform.OS === "android" ? { channelId: GUIDANCE_CHANNEL_ID } : null,
     });
-  } catch {
-    shown = false;
-  }
+  },
+  dismiss: async () => {
+    await Notifications.dismissNotificationAsync(NOTIFICATION_ID);
+  },
+});
+
+/** Resolves once the card matches the latest guidance state. For tests. */
+export function lockScreenCardIdle(): Promise<void> {
+  return card.idle();
 }
 
 /** Start mirroring guidance to the lock screen. Safe to call more than once. */
@@ -140,10 +134,10 @@ export function startLockScreenGuidance(): void {
   const update = () => {
     const wanted = !!latest && (latest.active || latest.phase === "arrived");
     if (!wanted || appState === "active") {
-      void clear();
+      void card.want(null);
       return;
     }
-    void show(latest!);
+    void card.want(backgroundCardContent(latest!, lockScreenContent(latest!)));
   };
 
   subscribeCarGuidance((s) => {

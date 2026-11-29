@@ -95,6 +95,8 @@ export function Panels({
   const [searchedFor, setSearchedFor] = useState("");
   const offline = useOfflineRegions();
   const [deleteConfirm, setDeleteConfirm] = useState(false);
+  /** V6-DELETE-01: the confirm stays open until storage confirms the delete. */
+  const [deleteState, setDeleteState] = useState<"idle" | "deleting" | "failed">("idle");
   // UX-005: offline region waiting for a delete confirmation.
   const [offlineDelete, setOfflineDelete] = useState<string | null>(null);
   const trafficDisruptions = traffic?.disruptions;
@@ -1600,21 +1602,40 @@ export function Panels({
         {deleteConfirm && (
           <View style={{ gap: 10 }}>
             {note(
-              "Delete all NEXORA guest data on this device? This cannot be undone.",
+              deleteState === "failed"
+                ? "Your local data could not be deleted. It is still on this device. Try again."
+                : "Delete all NEXORA guest data on this device? This cannot be undone. Files you already exported are not affected.",
               true,
             )}
             <Button
-              title="Delete my local data"
+              title={
+                deleteState === "deleting"
+                  ? "Deleting…"
+                  : deleteState === "failed"
+                    ? "Try deleting again"
+                    : "Delete my local data"
+              }
+              disabled={deleteState === "deleting"}
               onPress={() => {
-                n.clearData();
-                setDeleteConfirm(false);
+                setDeleteState("deleting");
+                n.clearData().then(
+                  (ok) => {
+                    setDeleteState(ok ? "idle" : "failed");
+                    if (ok) setDeleteConfirm(false);
+                  },
+                  () => setDeleteState("failed"),
+                );
               }}
             />
             <Button
               title="Keep my data"
               secondary
               dark={dark}
-              onPress={() => setDeleteConfirm(false)}
+              disabled={deleteState === "deleting"}
+              onPress={() => {
+                setDeleteState("idle");
+                setDeleteConfirm(false);
+              }}
             />
           </View>
         )}

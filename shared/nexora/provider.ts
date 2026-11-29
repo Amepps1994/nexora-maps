@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ROUTE_LIMITS } from "./route-limits";
 export const coordinateSchema = z.tuple([
   z.number().min(-180).max(180),
   z.number().min(-90).max(90),
@@ -22,16 +23,31 @@ export const osrmSchema = z.object({
       z.object({
         distance: z.number().min(0),
         duration: z.number().min(0),
-        geometry: z.object({ coordinates: z.array(coordinateSchema).min(2) }),
+        // V6-CAR-01: declared complexity limits (shared/nexora/route-limits.ts).
+        geometry: z.object({
+          coordinates: z
+            .array(coordinateSchema)
+            .min(2)
+            .max(ROUTE_LIMITS.maxVertices),
+        }),
         legs: z
           .array(
             z.object({
               distance: z.number().min(0).optional(),
               duration: z.number().min(0).optional(),
-              steps: z.array(stepSchema).min(1),
+              steps: z.array(stepSchema).min(1).max(ROUTE_LIMITS.maxSteps),
             }),
           )
-          .min(1),
+          .min(1)
+          .max(ROUTE_LIMITS.maxLegs)
+          .refine(
+            (legs) => {
+              let n = 0;
+              for (const leg of legs) n += leg.steps.length;
+              return n <= ROUTE_LIMITS.maxSteps;
+            },
+            { message: "too many steps" },
+          ),
       }),
     )
     .min(1)

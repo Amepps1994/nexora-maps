@@ -26,6 +26,7 @@ import {
   type CarGuidanceSnapshot,
 } from "../shared/nexora/car-guidance";
 import { remainingStops } from "../shared/nexora/reroute";
+import { routeWithinLimits } from "../shared/nexora/route-limits";
 import type { ApiClient } from "./nexora-api-core";
 import { rerouteTimeoutFor } from "./nexora-api-core";
 
@@ -133,7 +134,10 @@ export function createRerouteController<
         body,
         timeoutMs: rerouteTimeoutFor(state),
       });
-      return Array.isArray(data?.routes) ? data.routes : [];
+      // V6-CAR-01: a reroute over the declared complexity limits is not used.
+      return Array.isArray(data?.routes)
+        ? data.routes.filter((r) => routeWithinLimits(r as object))
+        : [];
     },
     /** The last requested candidate was applied: its stops are now behind us. */
     apply() {

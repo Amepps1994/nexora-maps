@@ -164,7 +164,15 @@ const C: Stop = { name: "C", coordinate: [-0.1, 51.52] };
 const DEST: [number, number] = [-0.09, 51.53];
 const HERE: [number, number] = [-0.125, 51.499];
 
-function recordingApi(reply: unknown = { routes: [{ id: "r2" }] }) {
+const R2 = {
+  id: "r2",
+  geometry: [
+    [-0.12, 51.5],
+    [-0.11, 51.51],
+  ],
+  steps: [],
+};
+function recordingApi(reply: unknown = { routes: [R2] }) {
   const sent: { url: string; body: any }[] = [];
   const fetch = vi.fn((url: string, init?: RequestInit) => {
     sent.push({
@@ -234,7 +242,13 @@ describe("reroute wiring (QA-002: BUG-002 offset through the controller)", () =>
 
   it("returns the candidates, or [] when the server has none", async () => {
     const some = createRerouteController<Stop, { id: string }>(recordingApi().api);
-    await expect(some.request(trip, HERE, 0)).resolves.toEqual([{ id: "r2" }]);
+    await expect(some.request(trip, HERE, 0)).resolves.toEqual([R2]);
+    // V6-CAR-01: a candidate without usable geometry, or over the limits, is not used.
+    const huge = { ...R2, id: "huge", geometry: Array(100_001).fill([-0.1, 51.5]) };
+    const bounded = createRerouteController<Stop>(
+      recordingApi({ routes: [{ id: "no-geometry" }, huge, R2] }).api,
+    );
+    await expect(bounded.request(trip, HERE, 0)).resolves.toEqual([R2]);
     const none = createRerouteController<Stop>(recordingApi({ routes: [] }).api);
     await expect(none.request(trip, HERE, 0)).resolves.toEqual([]);
     const odd = createRerouteController<Stop>(recordingApi({}).api);

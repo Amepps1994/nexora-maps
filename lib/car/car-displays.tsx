@@ -10,7 +10,7 @@
  * Everything here is unverified for road use until tested in a real car (ROADMAP
  * CAR-DISPLAYS). Simulated guidance is labelled as simulation on the car screen.
  */
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Platform, Text, View, type LayoutChangeEvent } from "react-native";
 import Svg, { Circle, Polyline } from "react-native-svg";
 import Constants from "expo-constants";
@@ -24,6 +24,7 @@ import {
 import { sendCarCommand, subscribeCarGuidance } from "./guidance-bus";
 import { CAR_GLYPHS, CAR_ICON_FONT, type CarGlyphName } from "./car-icons";
 import { readCarFlags, type CarConnection } from "./car-status";
+import { coordBounds, simplifyForDisplay } from "@/shared/nexora/route-limits";
 import type {
   MapTemplateConfig,
   RoutingManeuver,
@@ -209,15 +210,23 @@ function CarMapScreen() {
       height: e.nativeEvent.layout.height,
     });
 
+  // V6-CAR-01: simplify the static overview once per route (bounded points, declared error
+  // budget), and take the bounds by loop: spreading a long route into Math.min overflows.
+  const g = s?.geometry ?? [];
+  const routeKey = g.length
+    ? `${s?.tripId}|${g.length}|${g[0]}|${g[g.length - 1]}`
+    : "";
+  const line = useMemo(
+    () => (routeKey ? simplifyForDisplay(g) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [routeKey],
+  );
+  const bounds = useMemo(() => coordBounds(line), [line]);
+
   let points = "";
   let dot: { x: number; y: number } | null = null;
-  if (s && s.geometry.length > 1 && size.width > 0) {
-    const lons = s.geometry.map((c) => c[0]);
-    const lats = s.geometry.map((c) => c[1]);
-    const minX = Math.min(...lons),
-      maxX = Math.max(...lons),
-      minY = Math.min(...lats),
-      maxY = Math.max(...lats);
+  if (line.length > 1 && bounds && size.width > 0) {
+    const { minX, maxX, minY, maxY } = bounds;
     const k = Math.cos(((minY + maxY) / 2) * (Math.PI / 180));
     const spanX = Math.max(1e-6, (maxX - minX) * k);
     const spanY = Math.max(1e-6, maxY - minY);
@@ -232,11 +241,11 @@ function CarMapScreen() {
       x: ox + (c[0] - minX) * k * scale,
       y: oy + (maxY - c[1]) * scale,
     });
-    points = s.geometry
+    points = line
       .map(project)
       .map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`)
       .join(" ");
-    if (s.position) dot = project(s.position);
+    if (s?.position) dot = project(s.position);
   }
 
   return (
