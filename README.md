@@ -38,7 +38,7 @@ Checks, the same ones CI runs on every pull request ([ci.yml](.github/workflows/
 
 ```sh
 pnpm check   # TypeScript
-pnpm lint    # ESLint (expo lint)
+pnpm lint    # ESLint over the whole repository, no warnings allowed
 pnpm test    # Vitest
 pnpm build   # bundles the server into dist/
 ```

@@ -100,6 +100,13 @@ export default defineConfig([
     },
   },
 
+  // tests/support/mini-react.ts implements React's hooks for the component tests; the hook
+  // rules are for code that calls them, not for their implementation.
+  {
+    files: ["tests/support/mini-react.ts"],
+    rules: { "react-hooks/refs": "off", "react-hooks/exhaustive-deps": "off" },
+  },
+
   // Asynchronous controller code: an unobserved rejection is an unhandled rejection in the app
   // and, in Express 4, a crashed request (the router does not catch async handlers). These need
   // type information, so they run over the authored hooks/lib/server/shared code only.

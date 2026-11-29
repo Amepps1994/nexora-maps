@@ -200,7 +200,8 @@ function destinationPoint(s: CarGuidanceSnapshot) {
 }
 
 /** Route overview drawn on the car surface. No map tiles: tiles need a licensed provider. */
-function CarMapScreen() {
+// Exported for tests/nexora-use-nexora-seams.test.ts, which drives it from the real hook.
+export function CarMapScreen() {
   const [s, setS] = useState<CarGuidanceSnapshot | null>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   useEffect(() => subscribeCarGuidance(setS), []);
