@@ -32,7 +32,13 @@ import {
   type NearbyStatus,
 } from "@/lib/nexora-controllers";
 import { buildCarGuidance } from "@/shared/nexora/car-guidance";
-import { createGuestStore, guestExport } from "@/lib/guest-store";
+import {
+  createGuestStore,
+  GUEST_LIMITS,
+  GuestCapacityError,
+  guestExport,
+  toggleSavedPlace,
+} from "@/lib/guest-store";
 import { routeWithinLimits } from "@/shared/nexora/route-limits";
 import { DEV_TOOLS } from "@/lib/dev-tools";
 import { liveStartMessage } from "@/components/nexora/screen-logic";
@@ -317,7 +323,15 @@ export function useNexora() {
     if (!hydratedRef.current) return;
     guestStore
       .save({ prefs, saved, trips, reports, home, work })
-      .catch(() => setToast("Local changes could not be saved."));
+      .catch((e) =>
+        setToast(
+          e instanceof GuestCapacityError && e.reason === "saved"
+            ? `Local changes could not be saved: more than ${GUEST_LIMITS.saved} saved places.`
+            : e instanceof GuestCapacityError
+              ? "Local changes could not be saved: local data is too large."
+              : "Local changes could not be saved.",
+        ),
+      );
   }, [prefs, saved, trips, reports, home, work, hydrated]);
   useEffect(() => {
     if (!toast) return;
@@ -1145,17 +1159,17 @@ export function useNexora() {
     () => mergeHealth(capabilities?.routing?.health, deviceHealth),
     [capabilities, deviceHealth],
   );
+  /** Save or unsave one place; a new place is refused when the list is full (POSTV6-DATA-01). */
   function savePlace(place: Place) {
-    setSaved((prev) =>
-      prev.some((p) => p.id === place.id)
-        ? prev.filter((p) => p.id !== place.id)
-        : [...prev, place],
-    );
-    setToast(
-      saved.some((p) => p.id === place.id)
-        ? "Removed from saved places."
-        : "Saved on this device.",
-    );
+    const { outcome } = toggleSavedPlace(saved, place);
+    if (outcome === "full") {
+      setToast(
+        `Saved places are full (${GUEST_LIMITS.saved}). Remove one to save ${place.name}.`,
+      );
+      return;
+    }
+    setSaved((prev) => toggleSavedPlace(prev, place).list);
+    setToast(outcome === "removed" ? "Removed from saved places." : "Saved on this device.");
   }
   function inject(type: string) {
     if (!active || guidanceSource === "live") return;

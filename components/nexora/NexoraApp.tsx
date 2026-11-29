@@ -45,6 +45,7 @@ import { StepList } from "./StepList";
 import { liveAckRequired, saveLiveAck } from "./live-ack";
 import { requestGuidanceNotifications } from "@/lib/car/lock-screen-guidance";
 import { DEV_TOOLS } from "@/lib/dev-tools";
+import { GUEST_LIMITS } from "@/lib/guest-store";
 import { appIdentity } from "@/shared/nexora/app-identity";
 import {
   a11yColors,
@@ -1366,7 +1367,7 @@ function SecondaryPage({ n }: { n: AppModel }) {
           {header(
             "YOUR PLACES",
             "Keep the good places close.",
-            "Private bookmarks, saved on this device.",
+            `Private bookmarks, saved on this device (${n.saved.length} of ${GUEST_LIMITS.saved}).`,
           )}
           {n.saved.length ? (
             n.saved.map((p) => (
