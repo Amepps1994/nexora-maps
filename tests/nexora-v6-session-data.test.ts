@@ -621,7 +621,10 @@ describe("bounded route geometry (V6-CAR-01)", () => {
     const { readFileSync } = await import("node:fs");
     const src = readFileSync("lib/car/car-displays.tsx", "utf8");
     expect(src).not.toMatch(/Math\.(min|max)\(\s*\.\.\./);
-    expect(src).toContain("simplifyForDisplay");
+    expect(src).toContain("createCarOverviewCache");
+    const overview = readFileSync("shared/nexora/car-overview.ts", "utf8");
+    expect(overview).toContain("simplifyForDisplay");
+    expect(overview).not.toMatch(/Math\.(min|max)\(\s*\.\.\./);
   });
 
   it("route payloads over the limits are rejected client and server side", () => {

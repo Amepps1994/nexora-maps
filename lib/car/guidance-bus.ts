@@ -23,6 +23,9 @@ function changed(
   // etaMs moves with the clock on every render; only republish when it shifts by 30 s+.
   const { etaMs: ea, geometry: ga, ...ra } = a;
   const { etaMs: eb, geometry: gb, ...rb } = b;
+  // The geometry array itself is skipped, but `geometryRevision` stays in the compared
+  // rest, so a same-id, same-length route with a different shape still republishes
+  // (POSTV6-CAR-01).
   if (ga.length !== gb.length || a.tripId !== b.tripId) return true;
   if ((ea === null) !== (eb === null)) return true;
   if (ea !== null && eb !== null && Math.abs(ea - eb) >= 30000) return true;

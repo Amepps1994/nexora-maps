@@ -6,6 +6,7 @@
  * guidance shows a plain "Live GPS" status (product decision, 28 Nov 2026).
  */
 import type { NavigationState, Route, Step } from "./domain";
+import { routeGeometryRevision } from "./car-overview";
 import {
   roadNameFromText,
   stepDirection,
@@ -74,6 +75,10 @@ export interface CarGuidanceSnapshot {
   statusLine: string;
   /** Route geometry for the car overview drawing, [lon, lat] pairs. */
   geometry: [number, number][];
+  /** Content revision of `geometry` (every coordinate, see car-overview.ts); "" when
+   * there is none. Car surfaces key cached drawings on this, never on `tripId`, because
+   * provider route ids repeat per mode/alternative (POSTV6-CAR-01). */
+  geometryRevision: string;
   /** Current position on the route, when known. */
   position: [number, number] | null;
 }
@@ -262,6 +267,7 @@ export function buildCarGuidance(input: CarGuidanceInput): CarGuidanceSnapshot {
     metric: input.metric,
     statusLine: statusLineFor(phase, simulated),
     geometry: route ? route.geometry.map((c) => [c[0], c[1]]) : [],
+    geometryRevision: route ? routeGeometryRevision(route.geometry) : "",
     position: input.position ? [input.position[0], input.position[1]] : null,
   };
 }
