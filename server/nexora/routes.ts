@@ -2,6 +2,13 @@ import type { Express, Response } from "express";
 import { z } from "zod";
 import { mapDocument } from "./map-document";
 import { map3dDocument, map3dDocumentCsp } from "./map3d-document";
+import {
+  API_CONTRACT_VERSION,
+  backendBuild,
+  MAP_RENDERERS,
+  MAP_SUMMARY,
+  serverUserAgent,
+} from "./server-identity";
 import { geocoderSchema } from "../../shared/nexora/provider";
 import {
   sharedProviderBudget,
@@ -337,7 +344,7 @@ export function registerNexoraRoutes(app: Express, options: NexoraRouteOptions =
         response = await fetch(url, {
           signal,
           headers: {
-            "User-Agent": "NEXORA-Maps/0.1 (private non-commercial development preview)",
+            "User-Agent": serverUserAgent(),
             ...headers,
           },
         });
@@ -396,9 +403,11 @@ export function registerNexoraRoutes(app: Express, options: NexoraRouteOptions =
 
   app.get("/api/nexora/capabilities", (_req, res) =>
     res.json({
-      version: "0.1.0",
+      // V6-CAP-01: API contract and backend build, not an app version (each app reports its own).
+      api: { contract: API_CONTRACT_VERSION, build: backendBuild() },
       environment: "private test preview",
-      map: "OSM interactive raster / Leaflet",
+      map: MAP_SUMMARY,
+      mapRenderers: MAP_RENDERERS,
       routing: {
         provider: "OSRM test service",
         modes: ["driving", "walking", "cycling"],

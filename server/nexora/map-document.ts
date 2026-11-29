@@ -80,7 +80,7 @@ html,body,#map{height:100%;width:100%;margin:0;background:#e9eeeb;font-family:Ar
   var lib=document.createElement('div');lib.innerHTML='<a href="https://leafletjs.com" target="_blank">Leaflet</a>';creditList.appendChild(lib);}
  credits.addTo(map);renderCredits();
  var trafficLayer=L.layerGroup().addTo(map),lastTraffic='';
- var routeLayer=L.layerGroup().addTo(map), destination=null, position=null,gps=null, spots=L.layerGroup().addTo(map),stopLayer=L.layerGroup().addTo(map),lastStops='',lastRoute='',lastCenter='';
+ var routeLayer=L.layerGroup().addTo(map), destination=null, position=null,gps=null, spots=L.layerGroup().addTo(map),stopLayer=L.layerGroup().addTo(map),lastStops='',lastRoute='',lastCenter='',lastCommandId=null;
  function send(d){if(window.ReactNativeWebView){window.ReactNativeWebView.postMessage(JSON.stringify(d));return;}if(!embedded)return;var m=Object.assign({nexora:true},d);
   // Explicit target origins only: the browser drops the message unless the parent is one of them.
   parents.forEach(function(o){try{window.parent.postMessage(m,o);}catch(_){}});}
@@ -106,7 +106,10 @@ html,body,#map{height:100%;width:100%;margin:0;background:#e9eeeb;font-family:Ar
    // position would hide the blue dot behind it. Put the point between the top controls and the sheet.
    if(d.gps&&d.gps[0]===d.center[0]&&d.gps[1]===d.center[1]&&window.innerWidth<700){var h=window.innerHeight,top=Math.min(ct,h*.3),sheetTop=Math.max(top+80,h-118-Math.min(480,h*.43)),y=(top+sheetTop)/2,dy=h/2-y;if(dy>0)cll=map.unproject(map.project(cll,cz).add([0,dy]),cz);}
    map.setView(cll,cz,{animate:!d.reducedMotion});}
-  if(d.command==='zoomIn')map.zoomIn();if(d.command==='zoomOut')map.zoomOut();
+  // V6-MAP-02: a command runs once per commandId, however often this update is re-rendered.
+  // An app without commandId (before V6) gets the old behaviour.
+  if(d.command==='zoomIn'||d.command==='zoomOut'){var cid=typeof d.commandId==='number'&&isFinite(d.commandId)?d.commandId:null;
+   if(cid===null||cid!==lastCommandId){if(cid!==null)lastCommandId=cid;if(d.command==='zoomIn')map.zoomIn();else map.zoomOut();}}
   setTimeout(function(){map.invalidateSize();},100);
  };
  // SEC-006: only the embedding web app may drive the map; the native bridge uses injectJavaScript.

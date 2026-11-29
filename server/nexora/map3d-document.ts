@@ -64,7 +64,7 @@ html,body,#map{height:100%;width:100%;margin:0;background:#e9eeeb;font-family:Ar
  function webgl(){try{var c=document.createElement('canvas');return Boolean(c.getContext('webgl2')||c.getContext('webgl'));}catch(_){return false;}}
  var styleTimer=null;
  if(!window.maplibregl||!webgl()){fail(window.maplibregl?'webgl':'load');return;}
- var dark=false,styleReady=false,announced=false,latest=null,lastRoute='',lastFitted='',lastCenter='',lastFollow='',lastTraffic='',lastStops='';
+ var dark=false,styleReady=false,announced=false,latest=null,lastRoute='',lastFitted='',lastCenter='',lastFollow='',lastTraffic='',lastStops='',lastCommandId=null,commandsRun=0;
  // Follow camera (3D only): paused by a user gesture until a new recenter value arrives.
  var paused=false,lastRecenter=null,camHeading=null;
  var map=new maplibregl.Map({container:'map',style:styles.light,center:[-0.116,51.515],zoom:12.6,pitch:flat?0:55,bearing:flat?0:-12,maxPitch:flat?0:70,attributionControl:false,dragRotate:!flat,pitchWithRotate:!flat,touchPitch:!flat,fadeDuration:0});
@@ -163,7 +163,10 @@ html,body,#map{height:100%;width:100%;margin:0;background:#e9eeeb;font-family:Ar
    // On a phone keep the blue dot between the top controls and the bottom sheet.
    if(d.gps&&d.gps[0]===d.center[0]&&d.gps[1]===d.center[1]&&window.innerWidth<700){var h=window.innerHeight,top=Math.min(ct,h*.3),sheetTop=Math.max(top+80,h-118-Math.min(480,h*.43));dy=h/2-(top+sheetTop)/2;}
    map.easeTo({center:d.center,zoom:cz,offset:[0,-Math.max(0,Math.round(dy))],duration:motion});}
-  if(d.command==='zoomIn')map.zoomIn();if(d.command==='zoomOut')map.zoomOut();
+  // V6-MAP-02: a command runs once per commandId, however often this update is re-rendered.
+  // An app without commandId (before V6) gets the old behaviour.
+  if(d.command==='zoomIn'||d.command==='zoomOut'){var cid=typeof d.commandId==='number'&&isFinite(d.commandId)?d.commandId:null;
+   if(cid===null||cid!==lastCommandId){if(cid!==null)lastCommandId=cid;commandsRun++;if(d.command==='zoomIn')map.zoomIn();else map.zoomOut();}}
  }
  window.nexoraUpdate=function(d){
   if(!d||typeof d!=='object')return;
@@ -177,7 +180,7 @@ html,body,#map{height:100%;width:100%;margin:0;background:#e9eeeb;font-family:Ar
  window.addEventListener('message',function(e){if(!embedded||e.source!==window.parent||parents.indexOf(e.origin)<0)return;if(e.data&&e.data.nexoraMap&&e.data.data&&typeof e.data.data==='object')window.nexoraUpdate(e.data.data);});
  window.addEventListener('offline',function(){send({type:'network',online:false});});window.addEventListener('online',function(){send({type:'network',online:true});});
  // Read-only camera snapshot for the runtime test (tests/map3d-runtime.test.ts).
- window.nexoraCamera=function(){var c=map.getCenter(),b=map.getBounds();return{flat:flat,ready:styleReady,paused:paused,center:[c.lng,c.lat],zoom:map.getZoom(),bearing:map.getBearing(),pitch:map.getPitch(),bounds:[b.getWest(),b.getSouth(),b.getEast(),b.getNorth()],moving:map.isMoving(),layers:styleReady?map.getStyle().layers.map(function(l){return l.id;}):[]};};
+ window.nexoraCamera=function(){var c=map.getCenter(),b=map.getBounds();return{flat:flat,ready:styleReady,paused:paused,center:[c.lng,c.lat],zoom:map.getZoom(),bearing:map.getBearing(),pitch:map.getPitch(),bounds:[b.getWest(),b.getSouth(),b.getEast(),b.getNorth()],moving:map.isMoving(),commandsRun:commandsRun,layers:styleReady?map.getStyle().layers.map(function(l){return l.id;}):[]};};
 })();
 </script></body></html>`;
 }

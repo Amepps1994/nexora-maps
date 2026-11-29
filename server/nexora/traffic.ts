@@ -1,4 +1,5 @@
 import type { Express } from "express";
+import { serverUserAgent } from "./server-identity";
 import {
   ageSnapshot,
   buildTflSnapshot,
@@ -63,7 +64,7 @@ async function fetchTfl(now: () => Date): Promise<TrafficSnapshot> {
       signal: AbortSignal.timeout(12000),
       headers: {
         Accept: "application/json",
-        "User-Agent": "NEXORA-Maps/0.1 (private development preview)",
+        "User-Agent": serverUserAgent(),
       },
     });
   } catch {

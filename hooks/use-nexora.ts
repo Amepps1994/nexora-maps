@@ -1,4 +1,9 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import {
+  clearSentCommand,
+  type MapCommand,
+  type MapCommandAction,
+} from "@/shared/nexora/map-bridge";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Location from "expo-location";
 import { Linking } from "react-native";
@@ -213,7 +218,9 @@ export function useNexora() {
   } | null>(null);
   /** Bumped by Locate so a late launch fix cannot overwrite it. */
   const launchGeneration = useRef(0);
-  const [mapCommand, setMapCommand] = useState("");
+  // V6-MAP-02: one-time map command; each tap gets a new id and the map clears it once sent.
+  const [mapCommand, setMapCommand] = useState<MapCommand | null>(null);
+  const mapCommandSeq = useRef(0);
   const [capabilities, setCapabilities] = useState<any>(null);
   // "waking" while the free Render server boots (about 50 s after 15 min idle).
   const serverState = useServerState();
@@ -1227,9 +1234,13 @@ export function useNexora() {
     );
     invalidateRoutes();
   }
-  function zoom(command: string) {
-    setMapCommand("");
-    setTimeout(() => setMapCommand(command), 0);
+  function zoom(action: MapCommandAction) {
+    mapCommandSeq.current += 1;
+    setMapCommand({ id: mapCommandSeq.current, action });
+  }
+  /** The map sent command `id` to its page: forget it so no later page or update replays it. */
+  function mapCommandSent(id: number) {
+    setMapCommand((c) => clearSentCommand(c, id));
   }
   async function clearData() {
     await AsyncStorage.removeItem(STORE);
@@ -1433,6 +1444,7 @@ export function useNexora() {
     savePlace,
     inject,
     zoom,
+    mapCommandSent,
     clearData,
     exportData,
   };
