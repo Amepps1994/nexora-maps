@@ -27,6 +27,8 @@ import {
   type NearbyStatus,
 } from "@/lib/nexora-controllers";
 import { buildCarGuidance } from "@/shared/nexora/car-guidance";
+import { createGuestStore, guestExport } from "@/lib/guest-store";
+import { routeWithinLimits } from "@/shared/nexora/route-limits";
 import { DEV_TOOLS } from "@/lib/dev-tools";
 import { liveStartMessage } from "@/components/nexora/screen-logic";
 import { onCarCommand, publishCarGuidance } from "@/lib/car/guidance-bus";
@@ -103,7 +105,8 @@ type Trip = {
   /** false only for trips guided by live device GPS. */
   simulated: boolean;
 };
-const STORE = "nexora-local-guest-v1";
+/** Guest data persistence: versioned, bounded, ordered writes, truthful delete (lib/guest-store). */
+const guestStore = createGuestStore(AsyncStorage);
 /** expo-location, as the pure launch/start helpers in lib/nexora-controllers.ts see it. */
 const locationApi = Location as unknown as LaunchLocationApi;
 const IDLE_NEARBY: NearbyStatus = { state: "idle", at: null, area: "" };
@@ -250,29 +253,35 @@ export function useNexora() {
   const nearbyRef = useRef<ReturnType<typeof createLatestOnly> | null>(null);
   nearbyRef.current ??= createLatestOnly();
   const nearbyReq = nearbyRef.current;
+  /** Saving starts only after a load that is safe to overwrite (V6-DATA-01). */
   const hydratedRef = useRef(false);
   useEffect(() => {
-    AsyncStorage.getItem(STORE)
-      .then((raw) => {
-        if (raw) {
-          const data = JSON.parse(raw);
+    guestStore
+      .load()
+      .then(({ data, status, canSave }) => {
+        if (status !== "empty") {
           setPrefs({
             ...defaultPrefs,
-            ...data.prefs,
-            mapView: normaliseMapView(data.prefs?.mapView),
+            ...(data.prefs as Partial<Preferences>),
+            mapView: normaliseMapView(data.prefs.mapView),
           });
-          setSaved(data.saved || []);
-          setTrips(data.trips || []);
-          setReports(data.reports || []);
-          setHome(data.home || null);
-          setWork(data.work || null);
+          setSaved(data.saved);
+          setTrips(data.trips);
+          setReports(data.reports as Incident[]);
+          setHome(data.home);
+          setWork(data.work);
         }
+        if (!canSave)
+          setToast("Local data could not be backed up, so changes will not be saved.");
+        else if (status === "malformed")
+          setToast("Saved local data could not be read. A copy was kept on this device.");
+        else if (status === "recovered" || status === "future")
+          setToast("Some saved local data could not be read. A copy was kept on this device.");
+        hydratedRef.current = canSave;
       })
-      .catch(() => setToast("Local data could not be loaded."))
-      .finally(() => {
-        hydratedRef.current = true;
-        setHydrated(true);
-      });
+      // A failed read must not let the next save replace data we could not see.
+      .catch(() => setToast("Local data could not be loaded. Changes will not be saved."))
+      .finally(() => setHydrated(true));
     // Start waking the server at once, then load capabilities with backoff (BUG-001).
     // The client turns synchronous fetch throws (e.g. "Invalid URL" when the API base
     // URL is empty on native) into rejections, so neither can crash the app on launch.
@@ -284,10 +293,9 @@ export function useNexora() {
   }, []);
   useEffect(() => {
     if (!hydratedRef.current) return;
-    AsyncStorage.setItem(
-      STORE,
-      JSON.stringify({ prefs, saved, trips, reports, home, work }),
-    ).catch(() => setToast("Local changes could not be saved."));
+    guestStore
+      .save({ prefs, saved, trips, reports, home, work })
+      .catch(() => setToast("Local changes could not be saved."));
   }, [prefs, saved, trips, reports, home, work, hydrated]);
   useEffect(() => {
     if (!toast) return;
@@ -713,7 +721,10 @@ export function useNexora() {
           awakeTimeoutMs: ROUTE_TIMEOUT_MS,
         });
         if (generation !== requestGeneration.current) return;
-        const next = Array.isArray(data.routes) ? data.routes : [];
+        // V6-CAR-01: drop any route over the declared complexity limits.
+        const next = Array.isArray(data.routes)
+          ? data.routes.filter(routeWithinLimits)
+          : [];
         setRoutes(next);
         setSelectedId(next[0]?.id || "");
       }
@@ -1168,8 +1179,29 @@ export function useNexora() {
     setMapCommand("");
     setTimeout(() => setMapCommand(command), 0);
   }
-  async function clearData() {
-    await AsyncStorage.removeItem(STORE);
+  /**
+   * Delete local guest data (V6-DELETE-01). Guidance and location stop first, whatever
+   * happens next.
+   * Resolves true only once storage confirms the data is gone; on failure nothing on screen
+   * is reset, so what you see is still what is stored, and the caller offers a retry.
+   */
+  async function clearData(): Promise<boolean> {
+    // Stop guidance and location now, but keep the open panel so a failure can be retried.
+    live.stop();
+    requestGeneration.current += 1;
+    locationGeneration.current += 1;
+    if (active) {
+      setState("ended");
+      setProgress(0);
+      setPaused(false);
+      setGps(undefined);
+    }
+    try {
+      await guestStore.delete();
+    } catch {
+      setToast("Local data could not be deleted. Nothing was reset. Try again.");
+      return false;
+    }
     setSaved([]);
     setTrips([]);
     setReports([]);
@@ -1187,27 +1219,17 @@ export function useNexora() {
     reset();
     // Clearing app data does not revoke the OS permission, so re-read it.
     readLocationPermission();
-    setToast("Local guest data deleted. No cloud account exists.");
+    setToast(
+      "Local guest data deleted from this device. Files you exported and provider request logs are not affected.",
+    );
+    return true;
   }
   // Built only while the export panel is open, not on every render (PERF-002).
   const exporting = panel === "export";
   const exportData = useMemo(
     () =>
       exporting
-        ? JSON.stringify(
-            {
-              exportedAt: new Date().toISOString(),
-              storage: "local guest only",
-              prefs,
-              saved,
-              trips,
-              reports,
-              home,
-              work,
-            },
-            null,
-            2,
-          )
+        ? guestExport({ prefs, saved, trips, reports, home, work })
         : "",
     [exporting, prefs, saved, trips, reports, home, work],
   );

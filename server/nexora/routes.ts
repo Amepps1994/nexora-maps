@@ -14,6 +14,8 @@ import {
   searchCacheTtlSeconds,
 } from "./geocoder";
 import { mapOsrmRoutes } from "./route-mapper";
+import { readJsonBounded } from "./bounded-json";
+import { ROUTE_LIMITS } from "../../shared/nexora/route-limits";
 import { trustedExpoWebOrigins } from "../_core/cors";
 import { betterNamedSnap, suspectBikeEnds } from "./bike-snap";
 import {
@@ -358,7 +360,8 @@ export function registerNexoraRoutes(app: Express, options: NexoraRouteOptions =
         throw new ProviderError(response.status, code, detail);
       }
       try {
-        return await response.json();
+        // V6-CAR-01: provider replies are size-bounded (shared/nexora/route-limits.ts).
+        return await readJsonBounded(response, ROUTE_LIMITS.maxReplyBytes);
       } catch {
         if (signal.aborted) throw new RequestAbortedError();
         throw new InvalidReplyError();
