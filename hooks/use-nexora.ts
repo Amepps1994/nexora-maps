@@ -50,6 +50,11 @@ import {
 } from "@/shared/nexora/places";
 import { normaliseMapView, type MapView } from "@/shared/nexora/map-view";
 import {
+  mergeLocalMatches,
+  offlineSearchFirst,
+} from "@/shared/nexora/offline";
+import { useOfflineSearch } from "@/hooks/use-offline-regions";
+import {
   placeSet,
   searchSet,
   sheetPlacesCredit,
@@ -145,8 +150,18 @@ export function useNexora() {
   const [searchList, setSearchList] = useState<PlaceSet<Place> | null>(null);
   const searchResults = searchList?.places ?? null;
   /** Address search results and cleared lists carry no places credit. */
-  const setSearchResults = (places: Place[] | null) =>
+  /**
+   * V6-OFF-01: the offline index epoch the results on screen came from, or null when
+   * they did not come from the offline index. A delete or replacement of a pack bumps
+   * the epoch and drops them (see the effect below).
+   */
+  const [offlineResultsEpoch, setOfflineResultsEpoch] = useState<number | null>(
+    null,
+  );
+  const setSearchResults = (places: Place[] | null) => {
+    setOfflineResultsEpoch(null);
     setSearchList(searchSet(places));
+  };
   const [origin, setOrigin] = useState<Place>(DEMO_PLACES[0]);
   const [destination, setDestination] = useState<Place | null>(null);
   const [stops, setStops] = useState<Place[]>([]);
@@ -422,9 +437,28 @@ export function useNexora() {
       ? playback?.position
       : undefined;
   const step = isLive ? live.step : playback?.step;
+  // V6-OFF-01: on-device search over installed offline packs. No provider request.
+  const offlineSearch = useOfflineSearch();
+  const searchNear = gps ?? lastFix?.coord ?? center;
+  // Rank by distance to a ~1 km cell, so GPS updates do not rescan the index.
+  const nearKey = searchNear
+    ? `${searchNear[0].toFixed(2)},${searchNear[1].toFixed(2)}`
+    : "";
+  const offlineNear = useMemo<Coord | undefined>(
+    () => (nearKey ? (nearKey.split(",").map(Number) as Coord) : undefined),
+    [nearKey],
+  );
+  const searchOfflineFirst = offlineSearchFirst({
+    indexReady: offlineSearch.ready,
+    online,
+    preferOffline: offlineSearch.preferOffline,
+    serverUnreachable: serverState === "unreachable",
+    providerConfigured: Boolean(capabilities?.search?.configured),
+  });
   const localResults = useMemo(() => {
     const q = query.trim().toLowerCase();
-    // Instant matches among live places already loaded; Search asks the geocoder.
+    // Instant matches among live places already loaded and in offline packs on the
+    // device; Search asks the geocoder (or the offline index, see liveSearch).
     const known = highlights ?? [];
     const result = q
       ? known.filter((p) =>
@@ -448,8 +482,17 @@ export function useNexora() {
           },
         ];
     }
-    return result;
-  }, [query, highlights]);
+    if (!offlineSearch.ready || q.length < 2) return result;
+    return mergeLocalMatches(result, offlineSearch.search(query, offlineNear));
+    // offlineSearch.epoch: recompute when a pack index loads, is replaced or deleted.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query, highlights, offlineSearch.ready, offlineSearch.epoch, offlineNear]);
+  // Offline results on screen are dropped when their pack index changes (V6-OFF-01).
+  useEffect(() => {
+    if (offlineResultsEpoch !== null && offlineResultsEpoch !== offlineSearch.epoch)
+      setSearchResults(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [offlineSearch.epoch, offlineResultsEpoch]);
   const results = searchResults || localResults;
   function openSearch(forField: typeof searchFor = "destination") {
     if (active) return;
@@ -635,12 +678,23 @@ export function useNexora() {
     setBusy(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query]);
+  /** Answers Search from the offline index: synchronous, no network (V6-OFF-01). */
+  function showOfflineResults() {
+    setSearchList(searchSet(offlineSearch.search(query, offlineNear)));
+    setOfflineResultsEpoch(offlineSearch.epoch);
+  }
   async function liveSearch() {
     if (moving) return;
     nearbyReq.cancel();
     setBrowsing(null);
-    setBusy(true);
     setError("");
+    if (searchOfflineFirst) {
+      cancelSearch();
+      setBusy(false);
+      showOfflineResults();
+      return;
+    }
+    setBusy(true);
     await search.run(
       (signal) =>
         api.json<{ results: Place[] }>(
@@ -651,10 +705,19 @@ export function useNexora() {
       {
         onResult: (d) =>
           setSearchResults(Array.isArray(d?.results) ? d.results : []),
-        onError: (e) =>
+        onError: (e) => {
+          // No connection: answer from the offline pack if one is installed.
+          const noNetwork =
+            e instanceof ApiError && (e.kind === "offline" || e.kind === "timeout");
+          if (noNetwork && offlineSearch.ready) {
+            showOfflineResults();
+            setToast("No connection. Showing matches from your offline map.");
+            return;
+          }
           setError(
             friendlyApiError(e, api.getState(), "Search failed. Try again."),
-          ),
+          );
+        },
         onSettled: () => setBusy(false),
       },
     );
@@ -1270,6 +1333,12 @@ export function useNexora() {
     results,
     searchResults,
     setSearchResults,
+    /** V6-OFF-01: an offline pack index is loaded on this device. */
+    offlineSearchReady: offlineSearch.ready,
+    /** Search answers from the offline index, with no provider request. */
+    searchOfflineFirst,
+    /** The search results on screen came from the offline index. */
+    offlineResults: offlineResultsEpoch !== null,
     origin,
     setOrigin,
     destination,

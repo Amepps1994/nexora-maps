@@ -12,6 +12,7 @@ import {
   renameSync,
   rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -22,11 +23,16 @@ import {
   OFFLINE_SHELL_ASSETS,
   Sha256,
   buildOfflineMapHtml,
+  isOfflinePlace,
   isPmtilesV3,
+  mergeLocalMatches,
+  offlineSearchFirst,
   packFileUrl,
   packManifestSchema,
   searchOfflineIndex,
+  type OfflineIndexEntry,
 } from "../shared/nexora/offline";
+import type { Coord } from "../shared/nexora/domain";
 
 // expo-file-system's File/Directory over a real temp folder, so lib/offline-pack.ts runs
 // unchanged in node. Only the members offline-pack.ts uses are implemented.
@@ -661,14 +667,82 @@ describe("offline pack integrity (GEO-002, GEO-007)", () => {
     const { sha256File } = await import("../server/nexora/offline");
     const p = path.join(london(), "tiles.pmtiles");
     const st = statSync(p);
-    const a = sha256File(p, st.size, st.mtimeMs + 0.5);
-    const b = sha256File(p, st.size, st.mtimeMs + 0.5);
+    const a = sha256File(p, { ...st, mtimeMs: st.mtimeMs + 0.5 });
+    const b = sha256File(p, { ...st, mtimeMs: st.mtimeMs + 0.5 });
     expect(a).toBe(b);
     expect(await a).toBe(createHash("sha256").update(readFileSync(p)).digest("hex"));
     const lists = await Promise.all(
       [1, 2, 3].map(async () => (await fetch(`${base}/api/nexora/offline/regions`)).json()),
     );
     expect(lists.every((d) => d.regions[0].available)).toBe(true);
+  });
+
+  // V6-OFF-02: the intermittent 404 in "caches versioned pack files for good". A test
+  // corrupts tiles.pmtiles in place (same size); the next test rewrites a valid file at
+  // the same path. On a coarse timestamp clock both writes get the same mtime, so a
+  // size+mtime cache served the corrupt file's hash, the manifest failed and the file
+  // route answered 404. utimes pins the collision so it happens on every run.
+  it("re-hashes a same-size rewrite that kept the old mtime (V6-OFF-02)", async () => {
+    writePack(london(), "v1");
+    const tiles = path.join(london(), "tiles.pmtiles");
+    const good = readFileSync(tiles);
+    const bad = Buffer.from(good);
+    bad[bad.length - 1] ^= 0xff;
+    writeFileSync(tiles, bad);
+    // A whole-millisecond mtime, so utimes can set exactly the same value again.
+    const tick = new Date(Math.floor(Date.now()));
+    utimesSync(tiles, tick, tick);
+    const corrupt = statSync(tiles);
+    const list = async () =>
+      (await (await fetch(`${base}/api/nexora/offline/regions`)).json()).regions[0].available;
+    expect(await list()).toBe(false);
+    writeFileSync(tiles, good);
+    utimesSync(tiles, tick, tick);
+    const fixed = statSync(tiles);
+    expect([fixed.size, fixed.mtimeMs]).toEqual([corrupt.size, corrupt.mtimeMs]);
+    expect(await list()).toBe(true);
+    const m = JSON.parse(readFileSync(path.join(london(), "manifest.json"), "utf8"));
+    const url = packFileUrl(`${base}/api/nexora/offline/regions`, "london", "tiles.pmtiles", m);
+    expect((await fetch(url)).status).toBe(200);
+  });
+
+  it("does not trust a cached hash for a file written within the racy window (V6-OFF-02)", async () => {
+    const { sha256File } = await import("../server/nexora/offline");
+    const p = path.join(london(), "racy.bin");
+    mkdirSync(london(), { recursive: true });
+    writeFileSync(p, "a".repeat(64));
+    // Same stat for both versions: what a coarse clock gives two writes in one tick,
+    // including ctime and inode (an in-place rewrite keeps the inode).
+    const st = statSync(p);
+    const before = await sha256File(p, st);
+    writeFileSync(p, "b".repeat(64));
+    const after = await sha256File(p, st);
+    expect(before).not.toBe(after);
+    expect(after).toBe(createHash("sha256").update(readFileSync(p)).digest("hex"));
+  });
+
+  it("caches a settled file's hash and re-hashes it once replaced (V6-OFF-02)", async () => {
+    const { sha256File } = await import("../server/nexora/offline");
+    mkdirSync(london(), { recursive: true });
+    const p = path.join(london(), "settled.bin");
+    const old = new Date("2020-01-01T00:00:00Z");
+    writeFileSync(p, "a".repeat(64));
+    utimesSync(p, old, old);
+    const st = statSync(p);
+    // ctime is "now" after utimes, so judge settledness from a clock well after it.
+    const later = st.ctimeMs + 60_000;
+    const first = await sha256File(p, st, later);
+    await expect(sha256File(p, st, later)).resolves.toBe(first);
+    // Replace by rename (new inode, new ctime) with same-size bytes and the same mtime.
+    const next = `${p}.next`;
+    writeFileSync(next, "b".repeat(64));
+    utimesSync(next, old, old);
+    renameSync(next, p);
+    const st2 = statSync(p);
+    expect([st2.size, st2.mtimeMs]).toEqual([st.size, st.mtimeMs]);
+    const second = await sha256File(p, st2, st2.ctimeMs + 60_000);
+    expect(second).not.toBe(first);
+    expect(second).toBe(createHash("sha256").update("b".repeat(64)).digest("hex"));
   });
 
   it("serves the file an app built for, so a stale manifest cannot mix builds", async () => {
@@ -781,5 +855,159 @@ describe("offline region store generations (V5-OFF-03)", () => {
     await dl;
     expect(hookMock.html).toEqual([]);
     expect(s.getOfflineState().mapPack).toBeNull();
+  });
+});
+
+// V6-OFF-01: offline search is wired into the app's search and kept current.
+describe("offline search in the app (V6-OFF-01)", () => {
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+  const store = async () => {
+    vi.resetModules();
+    return await import("../hooks/use-offline-regions");
+  };
+  const waterloo = { region: "london", entries: [["Waterloo", "train_station", -0.113, 51.503]] };
+  beforeEach(() => hookMock.reset());
+
+  it("publishes a loaded index reactively and searches it with no network request", async () => {
+    const s = await store();
+    const seen: number[] = [];
+    const before = s.getOfflineState().searchEpoch;
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    try {
+      const loaded = s.loadIndex("london");
+      expect(s.getOfflineState().searchRegions).toEqual([]);
+      hookMock.index[0].d.resolve(waterloo);
+      expect(await loaded).toBe(true);
+      seen.push(s.getOfflineState().searchEpoch);
+      expect(s.getOfflineState().searchRegions).toEqual(["london"]);
+      expect(seen[0]).toBeGreaterThan(before);
+      const hits = s.searchOffline("waterloo");
+      expect(hits).toHaveLength(1);
+      expect(isOfflinePlace(hits[0])).toBe(true);
+      expect(hits[0].source).toMatch(/^Offline pack/);
+      expect(hits[0].coordinate).toEqual([-0.113, 51.503]);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("drops the index and bumps the epoch when the region is deleted", async () => {
+    const s = await store();
+    const loaded = s.loadIndex("london");
+    hookMock.index[0].d.resolve(waterloo);
+    await loaded;
+    const epoch = s.getOfflineState().searchEpoch;
+    s.deleteRegion("london");
+    expect(s.getOfflineState().searchRegions).toEqual([]);
+    expect(s.getOfflineState().searchEpoch).toBeGreaterThan(epoch);
+    expect(s.searchOffline("waterloo")).toEqual([]);
+  });
+
+  it("replaces the old index after an update and ignores a load of the old files", async () => {
+    const s = await store();
+    const manifest = writePack(mkdtempSync(path.join(tmpdir(), "nexora-hook-")), "v1");
+    const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      Response.json({ regions: [{ id: "london", available: true, manifest }] }),
+    );
+    try {
+      await s.refreshCatalog();
+    } finally {
+      spy.mockRestore();
+    }
+    hookMock.installed.london = manifest;
+    const first = s.loadIndex("london");
+    hookMock.index[0].d.resolve(waterloo);
+    await first;
+    const dl = s.downloadRegion("london");
+    await flush();
+    // Old pack still searchable while the update downloads.
+    expect(s.searchOffline("waterloo")).toHaveLength(1);
+    // A load of the old files that is still running when the update lands.
+    const stale = s.loadIndex("london");
+    hookMock.download!.resolve();
+    await flush();
+    // The new pack's index has not loaded yet: the old one must not be served.
+    expect(s.getOfflineState().searchRegions).toEqual([]);
+    expect(s.searchOffline("waterloo")).toEqual([]);
+    hookMock.index[1].d.resolve(waterloo);
+    expect(await stale).toBe(false);
+    expect(s.searchOffline("waterloo")).toEqual([]);
+    const fresh = hookMock.index.at(-1)!;
+    fresh.d.resolve({ region: "london", entries: [["Southwark", "train_station", -0.105, 51.504]] });
+    hookMock.html.at(-1)?.d.resolve("<html>london</html>");
+    await dl;
+    await flush();
+    expect(s.searchOffline("southwark")).toHaveLength(1);
+    expect(s.searchOffline("waterloo")).toEqual([]);
+  });
+
+  it("keeps the old index when an update fails", async () => {
+    const s = await store();
+    const manifest = writePack(mkdtempSync(path.join(tmpdir(), "nexora-hook-")), "v1");
+    const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      Response.json({ regions: [{ id: "london", available: true, manifest }] }),
+    );
+    try {
+      await s.refreshCatalog();
+    } finally {
+      spy.mockRestore();
+    }
+    hookMock.installed.london = manifest;
+    const first = s.loadIndex("london");
+    hookMock.index[0].d.resolve(waterloo);
+    await first;
+    const dl = s.downloadRegion("london");
+    await flush();
+    hookMock.download!.reject(new Error("network"));
+    await dl;
+    expect(s.searchOffline("waterloo")).toHaveLength(1);
+  });
+
+  it("answers Search offline only with an index, when the provider cannot or should not", () => {
+    const base = {
+      indexReady: true,
+      online: true,
+      preferOffline: false,
+      serverUnreachable: false,
+      providerConfigured: true,
+    };
+    expect(offlineSearchFirst(base)).toBe(false);
+    expect(offlineSearchFirst({ ...base, online: false })).toBe(true);
+    expect(offlineSearchFirst({ ...base, preferOffline: true })).toBe(true);
+    expect(offlineSearchFirst({ ...base, serverUnreachable: true })).toBe(true);
+    expect(offlineSearchFirst({ ...base, providerConfigured: false })).toBe(true);
+    expect(offlineSearchFirst({ ...base, indexReady: false, online: false })).toBe(false);
+  });
+
+  it("lists places on screen first and adds offline matches without duplicates", () => {
+    const known = {
+      id: "osm-1", name: "Waterloo", subtitle: "", coordinate: [-0.1131, 51.5031] as Coord,
+      category: "station", source: "OSM",
+    };
+    const offline = searchOfflineIndex(
+      { region: "london", entries: [["Waterloo", "train_station", -0.113, 51.503], ["Waterloo Road", "minor_road", -0.11, 51.5]] },
+      "waterloo",
+    );
+    const merged = mergeLocalMatches([known], offline);
+    expect(merged.map((p) => p.name)).toEqual(["Waterloo", "Waterloo Road"]);
+    expect(merged[0].id).toBe("osm-1");
+    expect(mergeLocalMatches([], offline, 1)).toHaveLength(1);
+  });
+
+  it("folds index names once, not on every query", () => {
+    const entries: OfflineIndexEntry[] = [["Café Rouge", "cafe", 0, 51]];
+    const ix = { region: "london", entries };
+    const spy = vi.spyOn(String.prototype, "normalize");
+    try {
+      searchOfflineIndex(ix, "cafe");
+      const afterFirst = spy.mock.calls.length;
+      searchOfflineIndex(ix, "rouge");
+      searchOfflineIndex(ix, "caf");
+      // Later queries fold only the query itself and each hit's dedupe key.
+      expect(spy.mock.calls.length - afterFirst).toBeLessThanOrEqual(4);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
