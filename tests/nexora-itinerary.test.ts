@@ -21,6 +21,8 @@ import {
   ukClockLabel,
   ukOffsetMinutes,
   nextUkTime,
+  resolveUkTime,
+  ukWallClockInstants,
   checkAvoidances,
   parseAvoidanceConfig,
   MAX_INTERMEDIATE_STOPS,
@@ -182,6 +184,82 @@ describe("UK time", () => {
     expect(nextUkTime("09:00", now)).toBe(Date.UTC(2026, 6, 2, 8, 0));
     expect(nextUkTime("25:00", now)).toBeNull();
     expect(nextUkTime("noon", now)).toBeNull();
+  });
+});
+
+describe("UK clock changes (V6-PLAN-01)", () => {
+  const H = 3_600_000;
+  // 2027: clocks go forward Sun 28 Mar 01:00 GMT, back Sun 31 Oct 02:00 BST (01:00 UTC).
+  describe("spring-forward gap, Sun 28 Mar 2027", () => {
+    it("has no instant for 01:30 and one for the hours either side", () => {
+      expect(ukWallClockInstants(Date.UTC(2027, 2, 28, 1, 30))).toEqual([]);
+      expect(ukWallClockInstants(Date.UTC(2027, 2, 28, 0, 59))).toEqual([Date.UTC(2027, 2, 28, 0, 59)]);
+      expect(ukWallClockInstants(Date.UTC(2027, 2, 28, 2, 0))).toEqual([Date.UTC(2027, 2, 28, 1, 0)]);
+    });
+    it("refuses a time in the gap before the change instead of moving it to 02:30", () => {
+      const now = Date.UTC(2027, 2, 28, 0, 10); // 00:10 GMT
+      const r = resolveUkTime("01:30", now);
+      expect(r.ok).toBe(false);
+      expect(r.ok === false && r.gap).toBe(true);
+      expect(r.ok === false && r.reason).toMatch(/01:30 does not exist on Sun 28 Mar/);
+      expect(nextUkTime("01:30", now)).toBeNull();
+      expect(nextUkTime("00:45", now)).toBe(Date.UTC(2027, 2, 28, 0, 45));
+      expect(nextUkTime("02:30", now)).toBe(Date.UTC(2027, 2, 28, 1, 30));
+      expect(ukClockLabel(Date.UTC(2027, 2, 28, 1, 30), now)).toBe("02:30 BST");
+    });
+    it("after the clocks have gone forward, the gap time means tomorrow", () => {
+      const now = Date.UTC(2027, 2, 28, 1, 20); // 02:20 BST
+      expect(resolveUkTime("01:30", now)).toEqual({ ok: true, at: Date.UTC(2027, 2, 29, 0, 30), fold: null });
+      expect(ukClockLabel(Date.UTC(2027, 2, 29, 0, 30), now)).toBe("Mon 29 Mar 01:30 BST");
+    });
+    it("refuses the gap time when it is tomorrow's next occurrence", () => {
+      const now = Date.UTC(2027, 2, 27, 12, 0); // Sat 12:00 GMT
+      expect(resolveUkTime("01:30", now).ok).toBe(false);
+    });
+    it("rolls tomorrow's time across the change into BST", () => {
+      const now = Date.UTC(2027, 2, 27, 23, 0); // Sat 23:00 GMT
+      expect(nextUkTime("09:00", now)).toBe(Date.UTC(2027, 2, 28, 8, 0));
+      expect(ukClockLabel(Date.UTC(2027, 2, 28, 8, 0), now)).toBe("Sun 28 Mar 09:00 BST");
+    });
+  });
+  describe("autumn fold, Sun 31 Oct 2027", () => {
+    const first = Date.UTC(2027, 9, 31, 0, 30); // 01:30 BST
+    const second = Date.UTC(2027, 9, 31, 1, 30); // 01:30 GMT
+    it("finds both occurrences of 01:30, earliest first", () =>
+      expect(ukWallClockInstants(Date.UTC(2027, 9, 31, 1, 30))).toEqual([first, second]));
+    it("before both: the first (BST) occurrence", () => {
+      const now = Date.UTC(2027, 9, 30, 23, 0); // 00:00 BST Sunday
+      expect(resolveUkTime("01:30", now)).toEqual({ ok: true, at: first, fold: "first" });
+      expect(ukClockLabel(first, now)).toBe("01:30 BST");
+    });
+    it("between them: the second (GMT) occurrence, not tomorrow", () => {
+      const now = Date.UTC(2027, 9, 31, 0, 45); // 01:45 BST, first 01:30 has passed
+      expect(resolveUkTime("01:30", now)).toEqual({ ok: true, at: second, fold: "second" });
+      expect(ukClockLabel(second, now)).toBe("01:30 GMT");
+    });
+    it("after both: tomorrow", () => {
+      const now = Date.UTC(2027, 9, 31, 1, 45); // 01:45 GMT
+      expect(resolveUkTime("01:30", now)).toEqual({ ok: true, at: Date.UTC(2027, 9, 32, 1, 30), fold: null });
+    });
+    it("from the day before, tomorrow's 01:30 is the earliest (BST) occurrence", () => {
+      const now = Date.UTC(2027, 9, 30, 12, 0); // Sat 13:00 BST
+      expect(resolveUkTime("01:30", now)).toEqual({ ok: true, at: first, fold: "first" });
+      expect(ukClockLabel(first, now)).toBe("Sun 31 Oct 01:30 BST");
+    });
+    it("rolls tomorrow's time across the change into GMT", () => {
+      const now = Date.UTC(2027, 9, 30, 22, 0); // Sat 23:00 BST
+      expect(nextUkTime("09:00", now)).toBe(Date.UTC(2027, 9, 31, 9, 0));
+      expect(ukClockLabel(Date.UTC(2027, 9, 31, 9, 0), now)).toBe("Sun 31 Oct 09:00 GMT");
+    });
+    it("keeps the free-flow duration in real time across the change", () => {
+      const now = Date.UTC(2027, 9, 30, 23, 0);
+      const r = scheduleEstimate({ durationS: 3600, kind: "depart", at: first, now });
+      expect(r.ok && r.arriveAt - r.departAt).toBe(H);
+      // Leave 01:30 BST, arrive 01:30 GMT: one real hour, same wall-clock reading.
+      expect(r.ok && ukClockLabel(r.arriveAt, now)).toBe("01:30 GMT");
+      const a = scheduleEstimate({ durationS: 3600, kind: "arrive", at: second, now });
+      expect(a.ok && a.departAt).toBe(first);
+    });
   });
 });
 

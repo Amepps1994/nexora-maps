@@ -23,7 +23,7 @@ import {
   AVOIDANCES,
   AVOIDANCE_LABELS,
   MAX_INTERMEDIATE_STOPS,
-  nextUkTime,
+  resolveUkTime,
   scheduleEstimate,
   ukClockLabel,
 } from "@/shared/nexora/itinerary";
@@ -51,7 +51,12 @@ import {
 import { requestGuidanceNotifications } from "@/lib/car/lock-screen-guidance";
 import { DEV_TOOLS } from "@/lib/dev-tools";
 import { useOfflineRegions } from "@/hooks/use-offline-regions";
-import { OFFLINE_REGIONS, formatBytes } from "@/shared/nexora/offline";
+import {
+  OFFLINE_ATTRIBUTION_TEXT,
+  OFFLINE_REGIONS,
+  formatBytes,
+  isOfflinePlace,
+} from "@/shared/nexora/offline";
 import { PLACE_CATEGORIES } from "@/shared/nexora/places";
 import { nearbyStatusLine } from "@/lib/nexora-controllers";
 
@@ -459,8 +464,12 @@ export function Panels({
   );
   const supportedAvoid: string[] =
     n.capabilities?.routing?.avoid?.driving ?? [];
+  // V6-PLAN-01: a time in the spring-forward gap is refused with its reason; a
+  // time in the autumn fold uses its earliest future occurrence (label shows BST/GMT).
+  const scheduleTime =
+    n.scheduleKind === "now" ? null : resolveUkTime(n.scheduleTime, now);
   const scheduleAt =
-    n.scheduleKind === "now" ? undefined : nextUkTime(n.scheduleTime, now);
+    scheduleTime === null ? undefined : scheduleTime.ok ? scheduleTime.at : null;
   const schedule =
     n.route && (n.scheduleKind === "now" || scheduleAt !== null)
       ? scheduleEstimate({
@@ -517,7 +526,9 @@ export function Panels({
               if (!q.trim()) n.setSearchResults(null);
             }}
             onSubmitEditing={
-              n.capabilities?.search?.configured ? runLiveSearch : undefined
+              n.capabilities?.search?.configured || n.searchOfflineFirst
+                ? runLiveSearch
+                : undefined
             }
             style={[s.input, { color: ink }]}
             returnKeyType="search"
@@ -550,7 +561,9 @@ export function Panels({
                   : n.browsing && n.searchResults
                     ? `${n.searchResults.length} ${PLACE_CATEGORIES[n.browsing].label.toUpperCase()} NEARBY`
                     : n.searchResults
-                      ? "SEARCH RESULTS"
+                      ? n.offlineResults
+                        ? "OFFLINE MAP RESULTS"
+                        : "SEARCH RESULTS"
                       : n.query
                         ? "NEARBY MATCHES"
                         : n.results.length
@@ -605,8 +618,12 @@ export function Panels({
                 ? "NEXORA doesn't know where you are yet. Tap the location button on the map, or search for a place first."
                 : n.browsing
                 ? "Nothing of this kind is mapped close by. Try another category or search by name."
+                : n.searchResults && n.offlineResults
+                  ? "Nothing with that name is in your offline map. Offline search finds places, stations and street names, not house numbers or postcodes."
                 : n.searchResults
                   ? "The search provider found nothing for that text. Check spelling, add a town or postcode, or drop a map pin."
+                  : n.searchOfflineFirst
+                    ? "Press Search to look the name up in your offline map."
                   : n.capabilities?.search?.configured
                     ? "Press Search to look up any UK address, postcode or place."
                     : "Enter coordinates or drop a map pin. Address search needs a configured provider."}
@@ -615,18 +632,28 @@ export function Panels({
         )}
         <Button
           title={
-            n.capabilities?.search?.configured
-              ? `Search ${n.capabilities.search.provider || "configured provider"}`
-              : "Live address search: setup required"
+            n.searchOfflineFirst
+              ? "Search offline map"
+              : n.capabilities?.search?.configured
+                ? `Search ${n.capabilities.search.provider || "configured provider"}`
+                : "Live address search: setup required"
           }
           disabled={
-            !n.capabilities?.search?.configured || n.query.length < 3 || n.busy
+            !(n.capabilities?.search?.configured || n.searchOfflineFirst) ||
+            n.query.length < 3 ||
+            n.busy
           }
           onPress={runLiveSearch}
           secondary
           dark={dark}
           icon="globe"
         />
+        {/* V6-OFF-01: offline matches are found on the device; a route is not. */}
+        {n.offlineSearchReady &&
+          n.results.some((p) => isOfflinePlace(p)) &&
+          note(
+            `Offline map matches are found on this device (${OFFLINE_ATTRIBUTION_TEXT}). Getting a route still needs a connection.`,
+          )}
         {n.capabilities?.search?.attribution && (
           <Pressable
             accessibilityRole="link"
@@ -1194,11 +1221,18 @@ export function Panels({
             )}
             {n.scheduleKind !== "now" &&
               n.scheduleTime.length > 0 &&
-              scheduleAt === null && (
+              scheduleTime !== null &&
+              !scheduleTime.ok && (
                 <Text style={[s.rowDetail, { color: "#BD3445" }]}>
-                  Enter a 24-hour time such as 08:30.
+                  {scheduleTime.reason}
                 </Text>
               )}
+            {scheduleTime?.ok && scheduleTime.fold && (
+              <Text style={[s.rowDetail, { color: muted }]}>
+                UK clocks go back that night, so this time happens twice. Using the{" "}
+                {scheduleTime.fold === "first" ? "first (BST)" : "second (GMT)"} one.
+              </Text>
+            )}
             {schedule && !schedule.ok && (
               <Text style={[s.rowDetail, { color: "#BD3445" }]}>
                 {schedule.reason}

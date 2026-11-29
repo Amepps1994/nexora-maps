@@ -44,6 +44,13 @@ type State = {
   errors: Record<string, string>;
   preferOffline: boolean;
   mapPack: OfflineMapPack | null;
+  /**
+   * V6-OFF-01: regions whose search index is loaded, sorted, and a counter bumped on
+   * every index load, delete or replacement. Search results computed from an index
+   * are only current while `searchEpoch` is unchanged.
+   */
+  searchRegions: string[];
+  searchEpoch: number;
 };
 
 let state: State = {
@@ -56,6 +63,8 @@ let state: State = {
   errors: {},
   preferOffline: false,
   mapPack: null,
+  searchRegions: [],
+  searchEpoch: 0,
 };
 const listeners = new Set<() => void>();
 function set(patch: Partial<State>) {
@@ -68,6 +77,16 @@ const subscribe = (l: () => void) => {
 };
 
 const indexes = new Map<string, OfflineSearchIndex>();
+/** Publishes a change to the loaded indexes, so search state re-renders and resets. */
+function publishIndexes() {
+  set({
+    searchRegions: [...indexes.keys()].sort(),
+    searchEpoch: state.searchEpoch + 1,
+  });
+}
+function dropIndex(id: string) {
+  if (indexes.delete(id)) publishIndexes();
+}
 const aborts = new Map<string, AbortController>();
 let reader: TileReader | null = null;
 
@@ -84,6 +103,24 @@ function bumpGeneration(id: string) {
   generations.set(id, generation(id) + 1);
 }
 
+/**
+ * Loads a region's search index from the device. Publishes only if the region was not
+ * deleted or replaced while it loaded. Resolves true once the index is current.
+ */
+export async function loadIndex(id: string): Promise<boolean> {
+  const gen = generation(id);
+  try {
+    const ix = await loadSearchIndex(id);
+    if (gen !== generation(id)) return false;
+    indexes.set(id, ix);
+    publishIndexes();
+    return true;
+  } catch {
+    if (gen === generation(id)) dropIndex(id);
+    return false;
+  }
+}
+
 /** Opens a region's offline map. Resolves false when a newer open or a delete won. */
 export async function openMapPack(id: string): Promise<boolean> {
   const region = OFFLINE_REGIONS.find((r) => r.id === id);
@@ -91,13 +128,7 @@ export async function openMapPack(id: string): Promise<boolean> {
   const gen = generation(id);
   const pack = ++packGeneration;
   const current = () => gen === generation(id) && pack === packGeneration;
-  loadSearchIndex(id)
-    .then((ix) => {
-      if (gen === generation(id)) indexes.set(id, ix);
-    })
-    .catch(() => {
-      if (gen === generation(id)) indexes.delete(id);
-    });
+  void loadIndex(id);
   try {
     const html = await loadOfflineMapHtml(region);
     if (!current()) return false;
@@ -172,6 +203,8 @@ async function start() {
   if (!offlineSupported) return;
   const installed = scanInstalled();
   const first = Object.keys(installed)[0];
+  // Every installed region is searchable, not only the one whose map opens.
+  for (const id of Object.keys(installed)) if (id !== first) void loadIndex(id);
   if (first) await openMapPack(first);
   await refreshCatalog();
   // Keep the offline map page in step with the current online map document.
@@ -223,7 +256,13 @@ export async function downloadRegion(id: string) {
     );
     scanInstalled();
     // Deleted while the last step finished: leave it closed.
-    if (gen === generation(id)) await openMapPack(id);
+    if (gen === generation(id)) {
+      // The files were replaced: the old index (and any load of the old files still
+      // in flight) is out of date. Search the new pack once it has loaded.
+      bumpGeneration(id);
+      dropIndex(id);
+      await openMapPack(id);
+    }
   } catch (e) {
     const cancelled = controller.signal.aborted;
     // downloadPack only discards its staging copy, so an installed pack survives a
@@ -231,6 +270,9 @@ export async function downloadRegion(id: string) {
     const installed = scanInstalled();
     if (wasOpen && installed[id] && gen === generation(id) && !state.mapPack)
       await openMapPack(id).catch(() => false);
+    // The old pack is still installed: keep (or reload) its index.
+    else if (installed[id] && gen === generation(id) && !indexes.has(id))
+      await loadIndex(id);
     set({
       errors: {
         ...state.errors,
@@ -257,7 +299,7 @@ export function deleteRegion(id: string) {
   bumpGeneration(id);
   cancelDownload(id);
   if (state.mapPack?.regionId === id) closeMapPack();
-  indexes.delete(id);
+  dropIndex(id);
   removePack(id);
   scanInstalled();
 }
@@ -271,12 +313,32 @@ export async function setPreferOffline(v: boolean) {
   }
 }
 
-/** Offline name search across installed packs. Empty when nothing is installed. */
-export function searchOffline(query: string, near?: Coord): Place[] {
+/**
+ * Offline name search across installed packs, entirely on the device: it never calls
+ * a provider. Empty when no index is loaded. Every result is tagged as offline
+ * (isOfflinePlace, and an "Offline pack" source).
+ */
+export function searchOffline(query: string, near?: Coord, limit = 8): Place[] {
   const out: Place[] = [];
-  for (const ix of indexes.values())
-    out.push(...searchOfflineIndex(ix, query, near));
-  return out.slice(0, 8);
+  for (const id of state.searchRegions) {
+    const ix = indexes.get(id);
+    if (ix) out.push(...searchOfflineIndex(ix, query, near, limit));
+  }
+  return out.slice(0, limit);
+}
+
+/** Just the offline search state, for screens that search but do not manage packs. */
+export function useOfflineSearch() {
+  const regions = useSyncExternalStore(subscribe, () => state.searchRegions);
+  const epoch = useSyncExternalStore(subscribe, () => state.searchEpoch);
+  const preferOffline = useSyncExternalStore(subscribe, () => state.preferOffline);
+  return {
+    ready: regions.length > 0,
+    regions,
+    epoch,
+    preferOffline,
+    search: searchOffline,
+  };
 }
 
 /** Current store snapshot, for tests and non-React callers. */
