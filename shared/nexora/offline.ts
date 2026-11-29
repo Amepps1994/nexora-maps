@@ -127,6 +127,69 @@ function distanceKm(a: Coord, b: Coord) {
 }
 
 /**
+ * V6-OFF-01: folded names, computed once per loaded index rather than on every query.
+ * Folding (NFKD + regex) dominated the scan: on a 109,993-entry London index it is most
+ * of a ~50-75 ms query in Node, and Hermes is slower still. Keyed by the entries array,
+ * so a replaced index gets its own cache and a dropped one is collected with it.
+ */
+const foldCache = new WeakMap<readonly OfflineIndexEntry[], string[]>();
+function foldedNames(entries: readonly OfflineIndexEntry[]) {
+  let names = foldCache.get(entries);
+  if (!names || names.length !== entries.length) {
+    names = entries.map((e) => fold(e[0]));
+    foldCache.set(entries, names);
+  }
+  return names;
+}
+
+/** Ids of results from an offline pack start with this; see searchOfflineIndex. */
+export const OFFLINE_PLACE_ID_PREFIX = "offline-";
+/** True for a place that came from an on-device pack, not from a provider. */
+export const isOfflinePlace = (p: Pick<Place, "id">) =>
+  p.id.startsWith(OFFLINE_PLACE_ID_PREFIX);
+
+/**
+ * V6-OFF-01: whether Search should answer from the on-device index instead of the
+ * provider. Only with an index loaded, and then when the network or provider cannot
+ * answer (simulated offline, server unreachable, no provider configured) or the user
+ * asked to prefer offline maps. When this is true the app makes no provider request.
+ */
+export function offlineSearchFirst(s: {
+  indexReady: boolean;
+  online: boolean;
+  preferOffline: boolean;
+  serverUnreachable: boolean;
+  providerConfigured: boolean;
+}) {
+  if (!s.indexReady) return false;
+  return (
+    !s.online || s.preferOffline || s.serverUnreachable || !s.providerConfigured
+  );
+}
+
+/**
+ * Typing-time matches: places already on screen first, then offline index hits not
+ * already listed (same name within ~50 m), up to `limit`.
+ */
+export function mergeLocalMatches(
+  known: Place[],
+  offline: Place[],
+  limit = 8,
+): Place[] {
+  const out = known.slice(0, limit);
+  for (const p of offline) {
+    if (out.length >= limit) break;
+    const dup = out.some(
+      (k) =>
+        fold(k.name) === fold(p.name) &&
+        distanceKm(k.coordinate, p.coordinate) < 0.05,
+    );
+    if (!dup) out.push(p);
+  }
+  return out;
+}
+
+/**
  * Prefix/word search over the offline name index. Ranking: exact name, then name
  * prefix, then word prefix, then substring; ties broken by distance to `near`.
  * Returns no invented data: every hit is a named OSM feature from the pack.
@@ -139,9 +202,11 @@ export function searchOfflineIndex(
 ): Place[] {
   const q = fold(query);
   if (q.length < 2) return [];
+  const names = foldedNames(index.entries);
   const scored: { e: OfflineIndexEntry; score: number }[] = [];
-  for (const e of index.entries) {
-    const name = fold(e[0]);
+  for (let i = 0; i < names.length; i++) {
+    const name = names[i];
+    const e = index.entries[i];
     let score: number;
     if (name === q) score = 0;
     else if (name.startsWith(q)) score = 1;
@@ -159,7 +224,7 @@ export function searchOfflineIndex(
     if (seen.has(key)) continue;
     seen.add(key);
     out.push({
-      id: `offline-${index.region}-${e[2].toFixed(5)},${e[3].toFixed(5)}`,
+      id: `${OFFLINE_PLACE_ID_PREFIX}${index.region}-${e[2].toFixed(5)},${e[3].toFixed(5)}`,
       name: e[0],
       subtitle: `${label(e[1])} · offline ${index.region} pack`,
       coordinate: [e[2], e[3]],

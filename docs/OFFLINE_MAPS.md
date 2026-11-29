@@ -8,7 +8,17 @@
   (`Paths.document/offline/london/`). The WebView asks React Native for byte ranges
   (`bytes` bridge message); no network request is made for tiles.
 - Offline place search: `useOfflineRegions().search(query, near?)` returns named
-  places, stations/POIs and streets from the pack's `search.json`.
+  places, stations/POIs and streets from the pack's `search.json`. The search sheet
+  (hooks/use-nexora.ts) lists these matches as you type, with no provider request.
+  Pressing Search answers from the pack instead of the geocoder when the app is
+  offline, the server is unreachable, no geocoder is configured, or "Use offline map"
+  is on, and falls back to the pack when the geocoder cannot be reached. Results are
+  tagged offline (`isOfflinePlace`, "Offline pack" source) and are dropped when the
+  pack is deleted or replaced. Finding a place offline does not make routing work
+  offline: a route still needs a connection.
+- Server pack hashes (server/nexora/offline.ts `sha256File`) are cached by device,
+  inode, size, mtime and ctime, and only for files older than `RACY_WINDOW_MS`, so a
+  same-size rewrite within one timestamp tick is hashed again (V6-OFF-02).
 
 ## Data and licences
 | Part | Source | Licence | Notes |
