@@ -24,6 +24,37 @@ Delete must stop active location/session recording and clear the owned guest key
 
 Proposed retention needs confirmation: no default persisted raw GPS; session position in volatile memory, cleared at trip end; provider routing inputs processed only for the request with redacted application logs; saved places/preferences until guest deletion; optional history until deletion or a chosen limit; incidents until category expiry plus justified restricted audit retention; sharing until arrival/revocation/expiry; account data until deletion subject to documented legal exceptions. Exact durations, third-party logs and backup deletion windows are **TBD and a release blocker**, not “retain forever”. Retention jobs and deletion/export integration tests are required for any cloud feature.
 
+## Data flows: one factual source (V6-PRIV-01, 29 November 2026)
+
+What NEXORA sends to whom is kept in one place, `shared/nexora/data-flows.ts`. The in-app privacy screen, the provider rows on "What works today" and the public statement [PRIVACY_DATA_FLOWS.md](PRIVACY_DATA_FLOWS.md) (generated with `npx tsx scripts/gen-privacy-disclosure.ts`) all read it, and `tests/nexora-data-flows.test.ts` pins its hosts to the URLs the code calls and fails if the generated document is stale. The old in-app line "Test routing sends only the requested endpoints to OSRM" was wrong once intermediate stops shipped: routing sends the start, every stop and the destination, and the start is the current GPS position for "My location" and live reroutes. The old "OpenStreetMap raster" map row was also wrong: the online map is OpenFreeMap vector tiles, with OpenStreetMap raster only as a fallback. Controller identity, contact, retention and Render platform-log retention are listed there as open owner decisions; nothing is invented.
+
+## Android backup (V6-PRIV-02)
+
+`android.allowBackup` is `false` in app.config.ts, and `plugins/with-android-privacy.js` adds `android:dataExtractionRules` (Android 12+) and `android:fullBackupContent` (Android 11 and lower) that exclude every domain (root, file, database, sharedpref, external). On Android 12+ `allowBackup="false"` alone does not stop device-to-device transfer, which is why the extraction rules are needed. Excluded data: AsyncStorage (saved places, Home/Work, optional trip history, preferences, demo reports, live-start acknowledgement) and `files/offline` (offline map regions, re-downloadable). Users move their data with the in-app Export. The plugin sets `tools:replace` on these attributes so a dependency manifest cannot override them. Device evidence still needed: confirm with `adb shell bmgr backupnow` / a device-transfer test that nothing is restored, and read the merged manifest of the next APK.
+
+## Android permission inventory (V6-PRIV-02)
+
+Origins from a 29 November 2026 `expo prebuild` of main and the dependency manifests in node_modules. Permissions merged from Maven AARs are not visible without a Gradle build, so the merged manifest of the next APK must be read back against this table.
+
+| Permission | Merged from | Decision | Rationale |
+| --- | --- | --- | --- |
+| ACCESS_FINE_LOCATION, ACCESS_COARSE_LOCATION | app.config, expo-location, auto-play | Keep | Foreground "My location" and live turn-by-turn guidance. |
+| ACCESS_BACKGROUND_LOCATION | not merged | Absent | Background GPS is not a feature. |
+| POST_NOTIFICATIONS | app.config, expo-notifications | Keep | Guidance card while guidance runs (visibility on the lock screen unchanged, owner decision). |
+| INTERNET | Expo template, expo-file-system | Keep | Maps, search, routes, offline downloads. |
+| FOREGROUND_SERVICE, FOREGROUND_SERVICE_LOCATION | @iternio/react-native-auto-play | Keep | Android Auto navigation session service. |
+| WAKE_LOCK | auto-play | Keep | Keeps the car navigation session alive. |
+| androidx.car.app NAVIGATION_TEMPLATES, MAP_TEMPLATES, ACCESS_SURFACE | auto-play | Keep | Android Auto navigation templates and map surface. |
+| VIBRATE | Expo template, expo-haptics | Keep | Normal (install-time) permission; notification vibration on API 24–25 can need it. expo-haptics is unused and is a removal candidate. |
+| RECORD_AUDIO | auto-play | Blocked (PRIV-001) | Voice guidance is text-to-speech only. |
+| CAR_FUEL, CAR_MILEAGE, CAR_SPEED | auto-play | Blocked (car plugin) | No vehicle telemetry is read. |
+| SYSTEM_ALERT_WINDOW | Expo template | Blocked | NEXORA draws no overlay over other apps. |
+| READ_EXTERNAL_STORAGE, WRITE_EXTERNAL_STORAGE (maxSdk 32) | Expo template, expo-file-system | Blocked | All files are in app-private storage; export uses the system share sheet. |
+| RECEIVE_BOOT_COMPLETED | expo-notifications | Blocked | Only reschedules timed notifications after reboot; NEXORA only shows an immediate card during guidance. |
+| USE_BIOMETRIC, USE_FINGERPRINT | not seen in node_modules manifests (reported by the APK review) | Blocked | No sign-in, so no biometric prompt. |
+
+Not changed here, by instruction: package name, the `manus…` scheme and its wildcard-host intent filter (not verified App Links), and signing. They stay until an explicit migration decision.
+
 ## Processing register and lawful-basis decisions
 
 For each operation the controller must record purpose, fields, recipients, lawful basis, necessity, retention, user control and security. The following are draft decisions, not approved legal conclusions:
